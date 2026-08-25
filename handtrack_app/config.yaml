@@ -1,0 +1,76 @@
+# Конфигурация Hand Tracker. Приложение только отслеживает руки и жесты.
+
+camera:
+  index: 0
+  width: 1280
+  height: 720
+  source: null          # путь к видеофайлу вместо камеры
+  threaded: true        # захват в отдельном потоке: свежий кадр, без очереди драйвера
+  mjpg: true            # MJPG вместо YUYV: на 720p это разница 10 -> 30 fps
+  flip: true            # зеркалить кадр (как в зеркале)
+  fps: 30
+  backend: auto         # auto | v4l2 | dshow | msmf | avfoundation
+  auto_exposure: true   # false фиксирует экспозицию: в темноте камера не роняет fps
+  exposure: null
+
+tracking:
+  max_hands: 2
+  detection_confidence: 0.6
+  tracking_confidence: 0.5
+  model_path: models/hand_landmarker.task
+  detect_every_n: 1     # 2 на слабом железе: +40-60% FPS
+  threaded: true        # детекция в отдельном потоке от захвата
+
+smoothing:
+  alpha: 0.4            # EMA, если one_euro: false
+  max_jump: 140         # порог «телепорта» руки, px
+  one_euro: true        # адаптивный фильтр: нет дрожания и нет задержки
+  min_cutoff: 1.2
+  beta: 0.03
+
+pose:
+  enabled: true                            # отслеживать корпус: плечи, ключицы, локти
+  model_path: models/pose_landmarker_full.task      # full точнее lite на локтях
+  fallback_model_path: models/pose_landmarker_lite.task
+  detect_every_n: 2       # корпус движется медленно — можно детектировать реже кистей
+  threaded: true
+  detection_confidence: 0.6
+  tracking_confidence: 0.6
+  min_visibility: 0.6     # ниже этого порога сустав считается не видимым
+  show_labels: true       # подписи локтей (с углом) и плеч
+  show_helpers: true      # доп. точки: шея, грудь, середины плеча и предплечья
+  fuse_hands: true        # сшивать конец предплечья с запястьем кисти
+  smooth_min_cutoff: 0.8  # 1-Euro для точек позы: меньше — сильнее сглаживание
+  smooth_beta: 0.02
+
+gestures:
+  debounce_frames: 6    # жест должен держаться N кадров
+  pinch_on: 0.32        # гистерезис щипка
+  pinch_off: 0.42
+  use_ml: true          # MLP, если обучен (tools/train_gestures.py)
+  ml_model_path: models/gesture_mlp.npz
+  ml_min_proba: 0.65
+
+ui:
+  show_landmarks: true  # скелет кисти
+  show_numbers: false   # номера 21 точки
+  show_hud: true
+  show_telemetry: true  # панель состояния + журнал событий
+  telemetry_side: auto     # auto | left | right — панель уходит от рук
+  panel_margin: 0.15       # мёртвая зона у центра: панель не реагирует на мелочи
+  panel_hold_frames: 45    # новое положение должно продержаться столько кадров
+  panel_cooldown_frames: 90  # пауза после переезда, чтобы панель не металась
+
+log:
+  maxlen: 200           # сколько событий держать в памяти
+
+output:
+  dir: output
+
+perf:
+  adaptive: true        # при нехватке скорости снижать частоту детекции
+  target_fps: 30
+  max_detect_every: 3
+
+debug:
+  profile: true
