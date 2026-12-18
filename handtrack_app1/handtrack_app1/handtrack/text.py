@@ -6,8 +6,8 @@ Pillow, но не покадрово: наивный вариант (перег�
 стоит ~11 мс на 720p, что съело бы весь бюджет.
 
 Здесь каждая строка растеризуется один раз и кладётся в кэш уже в виде
-премультиплицированного спрайта и инвертированной альфы. Наложение —
-две операции OpenCV на маленьком ROI: 0.12 мс на 12 строк против 0.09 мс
+премультиплицированного спрайта и инвертированной альфы. Наложение выполняется на Rust, а при его отсутствии —
+двумя операциями OpenCV на маленьком ROI: 0.12 мс на 12 строк против 0.09 мс
 у putText, то есть кириллица достаётся практически бесплатно.
 
 ВАЖНО: Все ошибки рендеринга текста логируются для упрощения отладки.
@@ -20,6 +20,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from . import _rust as _native
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +97,12 @@ def _sprite(text: str, size: int, color: tuple[int, int, int], bold: bool):
         im = Image.new("L", (w, h), 0)
         ImageDraw.Draw(im).text((-x0 + 1, -y0 + 1), text, font=font, fill=255)
         alpha = np.array(im, np.uint8)
-        a3 = cv2.cvtColor(alpha, cv2.COLOR_GRAY2BGR)
-        premult = cv2.multiply(np.full((h, w, 3), color, np.uint8), a3, scale=1 / 255.0)
-        inv = cv2.bitwise_not(a3)
+        if _native.RUST_AVAILABLE:
+            premult, inv = _native.prepare_sprite(alpha, color)
+        else:
+            a3 = cv2.cvtColor(alpha, cv2.COLOR_GRAY2BGR)
+            premult = cv2.multiply(np.full((h, w, 3), color, np.uint8), a3, scale=1 / 255.0)
+            inv = cv2.bitwise_not(a3)
 
         if len(_sprite_cache) > _MAX_SPRITES:      # страховка от роста на текучем тексте
             logger.debug(f"Очистка кэша спрайтов (превышен лимит {_MAX_SPRITES})")
@@ -145,6 +150,9 @@ def put(img: np.ndarray, text: str, org: tuple[int, int],
         x, y = int(org[0]), int(org[1])
         if baseline:
             y -= h - max(2, size // 4)      # приблизительный переход к верхнему краю
+
+        if _native.RUST_AVAILABLE and _native.blend_sprite(img, premult, inv, x, y):
+            return
 
         H, W = img.shape[:2]
         # обрезаем спрайт по границам кадра, чтобы текст у края не пропадал целиком

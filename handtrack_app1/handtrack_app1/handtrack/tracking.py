@@ -1,5 +1,6 @@
 """Трекинг рук. Свой слой поверх MediaPipe: поддержаны и новый Tasks API,
-и старый mp.solutions.hands. Плюс поток детекции и пропуск кадров (уровень 6).
+и старый mp.solutions.hands. Плюс поток детекции, пропуск кадров и Rust-ядра
+нормализации/метрик с Python-fallback.
 
 ВАЖНО: Для работы требуется модель MediaPipe. Скачайте hand_landmarker.task
 в папку models/ (см. README.md).
@@ -13,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+from . import _rust as _native
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,10 @@ class Hand:
     score: float = 1.0
     fingers: list[int] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        self._metrics_cache: tuple[float, float, float, float] | None = None
+        self._metrics_source: np.ndarray | None = None
+
     @property
     def index_tip(self) -> tuple[float, float]:
         return float(self.landmarks[INDEX_TIP][0]), float(self.landmarks[INDEX_TIP][1])
@@ -55,18 +62,41 @@ class Hand:
     @property
     def palm_size(self) -> float:
         """Масштаб руки — расстояние запястье → основание среднего пальца."""
+        if _native.RUST_AVAILABLE:
+            return self.metrics()[0]
         return float(np.linalg.norm(self.landmarks[MIDDLE_MCP][:2] - self.landmarks[WRIST][:2])) or 1.0
 
     @property
     def center(self) -> tuple[float, float]:
+        if _native.RUST_AVAILABLE:
+            metrics = self.metrics()
+            return metrics[1], metrics[2]
         pts = self.landmarks[[WRIST, INDEX_MCP, MIDDLE_MCP, RING_MCP, PINKY_MCP], :2]
         c = pts.mean(axis=0)
         return float(c[0]), float(c[1])
 
     def pinch_distance(self) -> float:
         """Расстояние большой↔указательный, нормированное на размер ладони."""
+        if _native.RUST_AVAILABLE:
+            return self.metrics()[3]
         d = np.linalg.norm(self.landmarks[THUMB_TIP][:2] - self.landmarks[INDEX_TIP][:2])
         return float(d / self.palm_size)
+
+    def metrics(self) -> tuple[float, float, float, float]:
+        """Palm size, center x/y and pinch distance in one native pass.
+
+        The source copy makes the cache safe for callers that edit landmarks
+        in place; a changed array invalidates it automatically.
+        """
+        if _native.RUST_AVAILABLE:
+            if (self._metrics_cache is not None and self._metrics_source is not None
+                    and np.array_equal(self.landmarks, self._metrics_source)):
+                return self._metrics_cache
+            values = _native.hand_metrics(self.landmarks)
+            self._metrics_cache = values
+            self._metrics_source = self.landmarks.copy()
+            return values
+        return self.palm_size, *self.center, self.pinch_distance()
 
     def normalized(self) -> np.ndarray:
         """63 признака, инвариантных к сдвигу/масштабу/повороту кисти (уровень 4).
@@ -74,6 +104,8 @@ class Hand:
         Ось Y — вектор запястье→основание среднего пальца, поэтому жест
         распознаётся при любом наклоне руки.
         """
+        if _native.RUST_AVAILABLE:
+            return _native.hand_normalized(self.landmarks)
         pts = self.landmarks[:, :3].astype(np.float32).copy()
         origin = pts[WRIST].copy()
         pts -= origin
@@ -93,6 +125,8 @@ def fingers_up(hand: Hand) -> list[int]:
     Работает на нормализованных координатах, поэтому не ломается
     при повороте кисти (в отличие от сравнения «сырых» y).
     """
+    if _native.RUST_AVAILABLE:
+        return _native.hand_fingers(hand.landmarks)
     p = hand.normalized().reshape(21, 3)
     out: list[int] = []
 

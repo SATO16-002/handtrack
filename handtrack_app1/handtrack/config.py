@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from . import _rust as _native
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +96,41 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
-def _deep_merge(base: dict, override: dict) -> dict:
+def _deep_merge_python(base: dict, override: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (override or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _deep_merge(out[k], v)
+            out[k] = _deep_merge_python(out[k], v)
         else:
             out[k] = v
     return out
+
+
+def _json_compatible(value: Any) -> bool:
+    """Whether Rust can preserve the value without changing its Python type."""
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if type(value) is list:
+        return all(_json_compatible(item) for item in value)
+    if type(value) is dict:
+        return all(type(key) is str and _json_compatible(item) for key, item in value.items())
+    return False
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    if (not _native.RUST_AVAILABLE or type(base) is not dict
+            or type(override) is not dict or not _json_compatible(base)
+            or not _json_compatible(override)):
+        return _deep_merge_python(base, override)
+    try:
+        return _native.config_deep_merge(base, override)
+    except Exception as exc:
+        # YAML can contain Python-specific values and the native representation
+        # is deliberately limited to JSON-compatible dictionaries.
+        logger.warning(f"Rust configuration merge unavailable; using Python: {exc}")
+        return _deep_merge_python(base, override)
 
 
 @dataclass
@@ -166,6 +196,11 @@ class Config:
 
     def path(self, dotted: str, default: Any = None) -> Path:
         raw = self.get(dotted, default)
+        if _native.RUST_AVAILABLE and isinstance(raw, (str, Path)):
+            try:
+                return _native.config_path(self.root, raw)
+            except Exception as exc:
+                logger.warning(f"Rust path resolution unavailable; using Python: {exc}")
         p = Path(raw)
         return p if p.is_absolute() else self.root / p
 

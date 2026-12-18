@@ -9,7 +9,7 @@
     python tools/train_gestures.py train                  # обучение
     python tools/train_gestures.py eval                   # матрица ошибок
 
-Инференс потом идёт в чистом numpy — torch в рантайме не нужен.
+Инференс потом идёт на Rust с NumPy-fallback — torch в рантайме не нужен.
 """
 from __future__ import annotations
 

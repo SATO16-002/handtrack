@@ -92,6 +92,8 @@ def bench_pipeline(W: int, H: int, hands_n: int, frames: int, real: bool,
 
 
 def main() -> int:
+    from handtrack import _rust
+    print(f"числовой backend: {_rust.native_info()}")
     ap = argparse.ArgumentParser()
     ap.add_argument("--res", default="1280x720")
     ap.add_argument("--frames", type=int, default=90)
