@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import _rust as _native
 from .tracking import Hand
 
 logger = logging.getLogger(__name__)
@@ -67,17 +68,38 @@ GESTURE_ORDER = [g.value for g in Gesture if g is not Gesture.NONE]
 class MLPGestureClassifier:
     """Крошечная нейросеть 63→64→N, обученная на собранных примерах.
 
-    Инференс — чистый numpy, чтобы не тянуть torch в рантайм.
+    Инференс выполняется на Rust с NumPy-fallback; torch в рантайме не нужен.
     """
 
     def __init__(self, path: Path) -> None:
         data = np.load(path, allow_pickle=True)
-        self.w1, self.b1 = data["w1"], data["b1"]
-        self.w2, self.b2 = data["w2"], data["b2"]
-        self.mean, self.std = data["mean"], data["std"]
+        if _native.RUST_AVAILABLE:
+            self.w1 = np.ascontiguousarray(data["w1"], dtype=np.float32)
+            self.b1 = np.ascontiguousarray(data["b1"], dtype=np.float32)
+            self.w2 = np.ascontiguousarray(data["w2"], dtype=np.float32)
+            self.b2 = np.ascontiguousarray(data["b2"], dtype=np.float32)
+            self.mean = np.ascontiguousarray(data["mean"], dtype=np.float32)
+            self.std = np.ascontiguousarray(data["std"], dtype=np.float32)
+        else:
+            self.w1, self.b1 = data["w1"], data["b1"]
+            self.w2, self.b2 = data["w2"], data["b2"]
+            self.mean, self.std = data["mean"], data["std"]
         self.labels = [str(x) for x in data["labels"]]
+        self.input_size = int(self.mean.size)
+        self.hidden_size = int(self.b1.size)
+        self.output_size = len(self.labels)
+        if (self.w1.shape != (self.input_size, self.hidden_size)
+                or self.w2.shape != (self.hidden_size, self.output_size)
+                or self.b2.size != self.output_size or self.std.size != self.input_size):
+            raise ValueError("Некорректные размеры MLP модели")
 
     def predict(self, feats: np.ndarray) -> tuple[str, float]:
+        if _native.RUST_AVAILABLE:
+            i, probability = _native.mlp_predict_best(
+                feats, self.w1, self.b1, self.w2, self.b2, self.mean, self.std,
+                self.input_size, self.hidden_size, self.output_size,
+            )
+            return self.labels[i], probability
         x = (feats - self.mean) / (self.std + 1e-6)
         h = np.maximum(0.0, x @ self.w1 + self.b1)
         logits = h @ self.w2 + self.b2

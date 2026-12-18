@@ -19,6 +19,25 @@ pip install opencv-python mediapipe numpy pyyaml pillow
 pip install scikit-learn pytest      # опционально: обучение жестов и тесты
 ```
 
+Приложение комбинированное: Python управляет камерой, MediaPipe и интерфейсом,
+а численные ядра выполняются на Rust. Для сборки нативного модуля нужны
+`rustc` и `cargo` (внешние Rust-crates не требуются):
+
+```bash
+python tools/build_rust.py
+python main.py
+```
+
+Сборка кладёт библиотеку в `handtrack/native/`. Если она не собрана или
+несовместима с платформой, программа автоматически продолжает работу на
+исходной Python/NumPy-реализации. Принудительно отключить Rust можно так:
+
+```bash
+HANDTRACK_RUST=0 python main.py
+# или указать другой файл библиотеки:
+HANDTRACK_RUST_LIB=/path/to/libhandtrack_rust.so python main.py
+```
+
 Модели лежат в `models/`. Если их нет:
 
 ```bash
@@ -202,7 +221,10 @@ FPS, а латентность:
 
 Все панели рисуются по ROI — копируется прямоугольник панели, а не весь кадр.
 
-Замерить у себя: `python tools/bench.py --res 1280x720`
+Замерить у себя после сборки Rust: `python tools/bench.py --res 1280x720`.
+В заголовке замера печатается активный backend (`Rust numerical kernels` или
+`Python fallback`). Для сравнения запустите тот же замер с
+`HANDTRACK_RUST=0`.
 
 ---
 
@@ -217,16 +239,21 @@ handtrack_app/
 │   ├── camera.py           захват с низкой задержкой (поток, MJPG, buffersize)
 │   ├── tracking.py         MediaPipe (Tasks + legacy), поток, нормализация
 │   ├── pose.py             корпус: плечи, ключицы, локти, углы
-│   ├── filters.py          1-Euro, EMA, детект телепорта
-│   ├── gestures.py         эвристики, дебаунс, гистерезис, MLP
-│   ├── text.py             русский текст: Pillow + кэш спрайтов
+│   ├── filters.py          1-Euro, EMA, детект телепорта (Rust + fallback)
+│   ├── gestures.py         эвристики, дебаунс, гистерезис, MLP (Rust + fallback)
+│   ├── tracking.py         нормализация и метрики кисти (Rust + fallback)
+│   ├── pose.py             геометрия корпуса и сшивка (Rust + fallback)
+│   ├── text.py             русский текст: Pillow + Rust-спрайты
 │   ├── ui.py               скелет, HUD, телеметрия, журнал, справка
+│   ├── _rust.py            загрузка C ABI и проверка буферов
 │   └── app.py              цикл кадров и состояние наблюдения
+├── rust/                   нативные ядра: filters, hand, pose, gestures, ui
 ├── tools/
+│   ├── build_rust.py       сборка release-библиотеки без внешних крейтов
 │   ├── train_gestures.py   сбор данных и обучение классификатора
 │   ├── demo_render.py      оффлайн-демо без камеры
-│   └── bench.py            замер производительности
-├── tests/test_core.py      77 тестов
+│   └── bench.py            замер производительности и backend
+├── tests/                  77 базовых + 6 differential-тестов Rust
 └── models/hand_landmarker.task
 ```
 
@@ -241,7 +268,8 @@ python tools/train_gestures.py train
 python tools/train_gestures.py eval
 ```
 
-Инференс идёт в чистом numpy — torch в рантайме не нужен.
+Инференс MLP выполняется на Rust, а при отсутствии native-библиотеки — на
+NumPy. Torch в рантайме не нужен.
 
 ## Сохранение наблюдений
 
@@ -254,7 +282,7 @@ python tools/train_gestures.py eval
 
 | Что | Результат |
 |---|---|
-| Тесты | 77 passed |
+| Тесты | 83 passed с Rust; 77 passed + 6 skipped без библиотеки |
 | Реальные фото жестов | указательный → `point`, два пальца → `two` |
 | Реальное фото человека | плечи, локти, ключицы, углы 31°/38° |
 | Сшивка руки с кистью | расхождение 6-9 px → 0.00 px |

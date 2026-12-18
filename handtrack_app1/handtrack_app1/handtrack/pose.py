@@ -17,6 +17,9 @@ pose_landmarker_full.task или pose_landmarker_lite.task в папку models/
 3. **Сшивка с кистями.** Запястье в позе и запястье в модели кисти
    расходятся на 5-10 px, из-за чего предплечье жило отдельно от ладони.
    Если кисть найдена рядом, конец предплечья притягивается к её запястью.
+
+Численные ядра сглаживания, геометрии и сшивки выполняются на Rust с
+Python-fallback; MediaPipe и потоки остаются в Python.
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import _rust as _native
 from .filters import OneEuroFilter
 
 logger = logging.getLogger(__name__)
@@ -71,18 +75,33 @@ class PoseSmoother:
 
     def __init__(self, min_cutoff: float = 0.8, beta: float = 0.02,
                  n: int = 33) -> None:
-        self._fx = [OneEuroFilter(min_cutoff=min_cutoff, beta=beta) for _ in range(n)]
-        self._fy = [OneEuroFilter(min_cutoff=min_cutoff, beta=beta) for _ in range(n)]
+        self._native_handle = (
+            _native.pose_smoother_create(min_cutoff, beta, n)
+            if _native.RUST_AVAILABLE else None
+        )
+        if self._native_handle is None:
+            self._fx = [OneEuroFilter(min_cutoff=min_cutoff, beta=beta) for _ in range(n)]
+            self._fy = [OneEuroFilter(min_cutoff=min_cutoff, beta=beta) for _ in range(n)]
+        else:
+            self._fx = None
+            self._fy = None
         self._prev: np.ndarray | None = None
 
     def reset(self) -> None:
-        for f in self._fx:
-            f.reset()
-        for f in self._fy:
-            f.reset()
+        if self._native_handle is not None:
+            _native.pose_smoother_reset(self._native_handle)
+        else:
+            for f in self._fx:
+                f.reset()
+            for f in self._fy:
+                f.reset()
         self._prev = None
 
     def __call__(self, pts: np.ndarray, vis: np.ndarray, dt: float | None) -> np.ndarray:
+        if self._native_handle is not None:
+            out = _native.pose_smoother_call(self._native_handle, pts, vis, dt)
+            self._prev = out
+            return out
         out = pts.copy()
         for i in TRACKED:
             if vis[i] < 0.3:              # точка не видна — фильтр не кормим
@@ -94,6 +113,18 @@ class PoseSmoother:
         self._prev = out
         return out
 
+    def close(self) -> None:
+        handle = getattr(self, "_native_handle", None)
+        if handle is not None:
+            _native.pose_smoother_destroy(handle)
+            self._native_handle = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
 
 @dataclass
 class Pose:
@@ -101,6 +132,12 @@ class Pose:
     visibility: np.ndarray                 # (33,)
     mirrored: bool = True                  # кадр зеркалим -> лево/право меняются
     fused: dict = field(default_factory=dict)   # какие запястья притянуты к кистям
+
+    def __post_init__(self) -> None:
+        self._measure_cache = None
+        self._measure_source = None
+        self._measure_visibility_source = None
+        self._measure_threshold = None
 
     # ---------- базовое ----------
     def visible(self, idx: int, thr: float = 0.6) -> bool:
@@ -112,6 +149,27 @@ class Pose:
             logger.warning(f"Индекс точки позы вне диапазона: {idx}")
             return 0.0, 0.0
         return float(self.landmarks[idx][0]), float(self.landmarks[idx][1])
+
+    def _measure(self, threshold: float = 0.6):
+        """Native geometry bundle; None selects the NumPy implementation.
+
+        Source copies make the cache safe for in-place edits by callers.
+        """
+        if not _native.RUST_AVAILABLE:
+            return None
+        if (self._measure_cache is not None
+                and self._measure_threshold == threshold
+                and self._measure_source is not None
+                and self._measure_visibility_source is not None
+                and np.array_equal(self.landmarks, self._measure_source)
+                and np.array_equal(self.visibility, self._measure_visibility_source)):
+            return self._measure_cache
+        values = _native.pose_measure(self.landmarks, self.visibility, threshold)
+        self._measure_cache = values
+        self._measure_source = self.landmarks.copy()
+        self._measure_visibility_source = self.visibility.copy()
+        self._measure_threshold = threshold
+        return values
 
     def arm_visible(self, side: str, thr: float = 0.6) -> bool:
         return all(self.visible(i, thr) for i in ARMS[side])
@@ -128,6 +186,9 @@ class Pose:
     @property
     def neck(self) -> tuple[float, float] | None:
         """Середина между плечами — основание шеи, начало обеих ключиц."""
+        measured = self._measure()
+        if measured is not None:
+            return (float(measured[0]), float(measured[1])) if math.isfinite(measured[0]) else None
         if not (self.visible(L_SHOULDER) and self.visible(R_SHOULDER)):
             return None
         m = (self.landmarks[L_SHOULDER][:2] + self.landmarks[R_SHOULDER][:2]) / 2.0
@@ -137,6 +198,9 @@ class Pose:
     def chest(self) -> tuple[float, float] | None:
         """Центр груди: ниже шеи на треть ширины плеч, по нормали к их линии.
         Даёт устойчивый ориентир корпуса без бёдер и ног."""
+        measured = self._measure()
+        if measured is not None:
+            return (float(measured[2]), float(measured[3])) if math.isfinite(measured[2]) else None
         n = self.neck
         if n is None:
             return None
@@ -150,6 +214,10 @@ class Pose:
 
     def mid_upper_arm(self, side: str) -> tuple[float, float] | None:
         """Середина плеча (сустав → локоть)."""
+        measured = self._measure()
+        if measured is not None:
+            slot = 8 if side == "L" else 10
+            return (float(measured[slot]), float(measured[slot + 1])) if math.isfinite(measured[slot]) else None
         sh, el, _ = ARMS[side]
         if not (self.visible(sh) and self.visible(el)):
             return None
@@ -158,6 +226,10 @@ class Pose:
 
     def mid_forearm(self, side: str) -> tuple[float, float] | None:
         """Середина предплечья (локоть → запястье)."""
+        measured = self._measure()
+        if measured is not None:
+            slot = 12 if side == "L" else 14
+            return (float(measured[slot]), float(measured[slot + 1])) if math.isfinite(measured[slot]) else None
         _, el, wr = ARMS[side]
         if not (self.visible(el) and self.visible(wr)):
             return None
@@ -166,7 +238,14 @@ class Pose:
 
     def helper_points(self) -> list[tuple[tuple[float, float], str]]:
         """Все вспомогательные точки с подписями — для отрисовки."""
-        out: list[tuple[tuple[float, float], str]] = []
+        measured = self._measure()
+        if measured is not None:
+            out: list[tuple[tuple[float, float], str]] = []
+            for slot, name in ((0, "шея"), (2, "грудь"), (8, ""), (12, ""), (10, ""), (14, "")):
+                if math.isfinite(measured[slot]):
+                    out.append(((float(measured[slot]), float(measured[slot + 1])), name))
+            return out
+        out = []
         if (n := self.neck) is not None:
             out.append((n, "шея"))
         if (c := self.chest) is not None:
@@ -188,6 +267,9 @@ class Pose:
     # ---------- измерения ----------
     @property
     def shoulder_width(self) -> float:
+        measured = self._measure()
+        if measured is not None:
+            return float(measured[4])
         if not (self.visible(L_SHOULDER) and self.visible(R_SHOULDER)):
             return 0.0
         return float(np.linalg.norm(
@@ -195,6 +277,10 @@ class Pose:
 
     def elbow_angle(self, side: str) -> float | None:
         """Угол в локте между плечом и предплечьем, градусы (180 — рука прямая)."""
+        measured = self._measure()
+        if measured is not None:
+            value = measured[6 if side == "L" else 7]
+            return float(value) if math.isfinite(value) else None
         sh, el, wr = ARMS[side]
         if not all(self.visible(i) for i in (sh, el, wr)):
             return None
@@ -209,6 +295,9 @@ class Pose:
     @property
     def shoulder_tilt(self) -> float | None:
         """Наклон линии плеч к горизонту: 0 — ровно, знак показывает перекос."""
+        measured = self._measure()
+        if measured is not None:
+            return float(measured[5]) if math.isfinite(measured[5]) else None
         if not (self.visible(L_SHOULDER) and self.visible(R_SHOULDER)):
             return None
         d = self.landmarks[L_SHOULDER][:2] - self.landmarks[R_SHOULDER][:2]
@@ -227,7 +316,18 @@ class Pose:
         с расхождением в 5-10 px, и на экране это выглядит разрывом.
         """
         self.fused = {}
+        self._measure_cache = None
         if not hands:
+            return
+        if _native.RUST_AVAILABLE:
+            hand_list = list(hands)
+            result = _native.pose_fuse_hands(
+                self.landmarks, self.visibility, hand_list, max_dist_ratio,
+            )
+            for slot, idx in enumerate((L_WRIST, R_WRIST)):
+                hand_index = int(result[slot * 2 + 1])
+                if result[slot * 2] and 0 <= hand_index < len(hand_list):
+                    self.fused[idx] = hand_list[hand_index].handedness
             return
         limit = max(40.0, self.shoulder_width * max_dist_ratio)
         for idx in (L_WRIST, R_WRIST):
@@ -413,3 +513,4 @@ class PoseTracker:
                 logger.info("PoseTracker успешно закрыт")
             except Exception as e:
                 logger.warning(f"Ошибка при закрытии PoseLandmarker: {e}")
+        self._smoother.close()

@@ -15,6 +15,7 @@ import time
 import cv2
 import numpy as np
 
+from . import _rust as _native
 from . import text as tx
 from .gestures import GESTURE_LABELS
 
@@ -358,6 +359,12 @@ class PanelPlacer:
         self._cooldown = 0
 
     def update(self, focus_x: float | None, width: int) -> bool:
+        if _native.RUST_AVAILABLE:
+            self.left, self._want, self._cooldown = _native.panel_update(
+                self.margin, self.hold_frames, self.cooldown_frames,
+                self.left, self._want, self._cooldown, focus_x, width,
+            )
+            return self.left
         if self._cooldown > 0:
             self._cooldown -= 1
             return self.left
