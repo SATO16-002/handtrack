@@ -11,6 +11,7 @@ to a shared library in a custom location.
 from __future__ import annotations
 
 import ctypes as C
+import json
 import logging
 import os
 import sys
@@ -94,6 +95,13 @@ class _MlpPredictResult(C.Structure):
     _fields_ = [("index", C.c_int), ("probability", C.c_float), ("status", C.c_int)]
 
 
+class _AdaptiveResult(C.Structure):
+    _fields_ = [
+        ("slow_streak", C.c_int), ("fast_streak", C.c_int),
+        ("detect_every_n", C.c_int), ("action", C.c_int), ("status", C.c_int),
+    ]
+
+
 def _bind(name: str, restype: Any, *argtypes: Any) -> None:
     fn = getattr(_lib, name)
     fn.restype = restype
@@ -158,6 +166,29 @@ def _bind_all() -> None:
         _U8, C.c_size_t, C.c_size_t, C.c_ssize_t, _U8, _U8,
         C.c_size_t, C.c_size_t, C.c_int, C.c_int,
     )
+
+    # Application state machines and configuration helpers.
+    _bind(
+        "ht_adapt_update_fast", _AdaptiveResult,
+        C.c_int, C.c_double, C.c_double, C.c_int, C.c_int, C.c_int,
+        C.c_int, C.c_int,
+    )
+    _bind(
+        "ht_adapt_create", _VOID,
+        C.c_int, C.c_double, C.c_int, C.c_int, C.c_int, C.c_int, C.c_int,
+    )
+    _bind("ht_adapt_call_fast", _AdaptiveResult, _VOID, C.c_double, C.c_int)
+    _bind("ht_adapt_destroy", None, _VOID)
+    _bind("ht_fps_mean", C.c_double, _F64, C.c_size_t)
+    _bind(
+        "ht_config_deep_merge", C.c_int,
+        C.c_char_p, C.c_char_p, C.POINTER(C.c_void_p),
+    )
+    _bind(
+        "ht_config_path", C.c_int,
+        C.c_char_p, C.c_char_p, C.POINTER(C.c_void_p),
+    )
+    _bind("ht_config_string_free", None, C.c_void_p)
 
 
 if RUST_AVAILABLE:
@@ -421,6 +452,93 @@ def blend_sprite(image: np.ndarray, premultiplied: np.ndarray, inverse: np.ndarr
     )
     _check(status, "sprite blending")
     return True
+
+
+# ---- application and configuration ----
+def adapt_update(
+    adaptive: bool,
+    frame_ms: float,
+    target_fps: float,
+    current_every: int,
+    base_every: int,
+    max_every: int,
+    slow_streak: int,
+    fast_streak: int,
+) -> tuple[int, int, int, int]:
+    result = _F["ht_adapt_update_fast"](
+        int(adaptive), frame_ms, target_fps, current_every, base_every, max_every,
+        slow_streak, fast_streak,
+    )
+    _check(result.status, "adaptive cadence")
+    return result.slow_streak, result.fast_streak, result.detect_every_n, result.action
+
+
+def adapt_create(
+    adaptive: bool,
+    target_fps: float,
+    base_every: int,
+    max_every: int,
+    current_every: int,
+    slow_streak: int,
+    fast_streak: int,
+) -> int:
+    return _F["ht_adapt_create"](
+        int(adaptive), target_fps, base_every, max_every, current_every,
+        slow_streak, fast_streak,
+    )
+
+
+def adapt_call(handle: int, frame_ms: float, current_every: int) -> tuple[int, int, int, int]:
+    result = _F["ht_adapt_call_fast"](handle, frame_ms, current_every)
+    _check(result.status, "adaptive cadence")
+    return result.slow_streak, result.fast_streak, result.detect_every_n, result.action
+
+
+def adapt_destroy(handle: int) -> None:
+    _F["ht_adapt_destroy"](handle)
+
+
+def fps_mean(values: Any) -> float:
+    array = np.ascontiguousarray(values, dtype=np.float64)
+    if array.ndim != 1:
+        raise ValueError(f"expected a one-dimensional FPS history, got {array.shape}")
+    return float(_F["ht_fps_mean"](_ptr(array, _F64), array.size))
+
+
+def _consume_config_string(output: C.c_void_p) -> str:
+    try:
+        if not output.value:
+            raise RuntimeError("Rust returned an empty configuration string")
+        return C.string_at(output.value).decode("utf-8")
+    finally:
+        if output.value:
+            _F["ht_config_string_free"](output)
+
+
+def config_deep_merge(base: dict, override: dict) -> dict:
+    base_json = json.dumps(
+        base, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    override_json = json.dumps(
+        override, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    output = C.c_void_p()
+    status = _F["ht_config_deep_merge"](base_json, override_json, C.byref(output))
+    if status != 0:
+        raise RuntimeError(f"Rust configuration merge failed (status={status})")
+    return json.loads(_consume_config_string(output))
+
+
+def config_path(root: Any, raw: Any) -> Path:
+    root_text = os.fsdecode(os.fspath(root))
+    raw_text = os.fsdecode(os.fspath(raw))
+    root_bytes = root_text.encode("utf-8")
+    raw_bytes = raw_text.encode("utf-8")
+    output = C.c_void_p()
+    status = _F["ht_config_path"](root_bytes, raw_bytes, C.byref(output))
+    if status != 0:
+        raise RuntimeError(f"Rust path resolution failed (status={status})")
+    return Path(_consume_config_string(output))
 
 
 def native_info() -> str:

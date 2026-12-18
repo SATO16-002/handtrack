@@ -19,6 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import _rust as _native
 from . import ui
 from .camera import CameraStream
 from .config import Config
@@ -377,9 +378,12 @@ class HandTrackerApp:
                 fps = 0.0
                 if self._fps_hist:
                     try:
-                        fps_values = [x for x in self._fps_hist if x is not None and np.isfinite(x)]
-                        if fps_values:
-                            fps = float(np.mean(fps_values))
+                        if _native.RUST_AVAILABLE:
+                            fps = _native.fps_mean(np.asarray(self._fps_hist, dtype=np.float64))
+                        else:
+                            fps_values = [x for x in self._fps_hist if x is not None and np.isfinite(x)]
+                            if fps_values:
+                                fps = float(np.mean(fps_values))
                     except Exception as e:
                         logger.warning(f"Ошибка вычисления FPS: {e}")
                 
@@ -412,7 +416,37 @@ class HandTrackerApp:
         return out
 
     # ---------- производительность ----------
+    def _release_native_adapt(self) -> None:
+        handle = getattr(self, "_native_adapt", None)
+        if handle is not None:
+            _native.adapt_destroy(handle)
+            self._native_adapt = None
+
     def _adapt(self, frame_ms: float) -> None:
+        if not self.adaptive:
+            self._release_native_adapt()
+            return
+        handle = getattr(self, "_native_adapt", None)
+        if _native.RUST_AVAILABLE and self.target_fps != 0:
+            if handle is None:
+                handle = _native.adapt_create(
+                    True, self.target_fps, self._base_every, self.max_every,
+                    self.tracker.detect_every_n, self._slow_streak, self._fast_streak,
+                )
+                self._native_adapt = handle
+            slow, fast, every, action = _native.adapt_call(
+                handle, frame_ms, self.tracker.detect_every_n,
+            )
+            self._slow_streak, self._fast_streak = slow, fast
+            self.tracker.detect_every_n = every
+            if action > 0:
+                self.notify(f"нагрузка: детекция 1/{self.tracker.detect_every_n}")
+            return
+        self._release_native_adapt()
+        self._adapt_python(frame_ms)
+
+    def _adapt_python(self, frame_ms: float) -> None:
+        """Original Python state machine, also used as the native fallback."""
         if not self.adaptive:
             return
         budget = 1000.0 / self.target_fps
@@ -460,8 +494,15 @@ class HandTrackerApp:
         finally:
             self.close()
 
+    def __del__(self) -> None:
+        try:
+            self._release_native_adapt()
+        except Exception:
+            pass
+
     def close(self) -> None:
         """Закрытие всех ресурсов приложения."""
+        self._release_native_adapt()
         logger.info("Закрытие приложения HandTracker")
         
         try:

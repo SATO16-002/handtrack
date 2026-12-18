@@ -3,13 +3,16 @@
 //! No Python C API or third-party Rust crates are required.  All pointers are
 //! borrowed for the duration of a call; stateful filters use opaque handles.
 
+mod app;
+mod config;
 mod filters;
 mod gestures;
 mod hand;
 mod pose;
 mod ui;
 
-use std::os::raw::{c_int, c_void};
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int, c_void};
 
 #[repr(C)]
 pub struct PointSmootherResult {
@@ -38,6 +41,15 @@ pub struct PoseMeasureResult {
 pub struct MlpPredictResult {
     pub index: c_int,
     pub probability: f32,
+    pub status: c_int,
+}
+
+#[repr(C)]
+pub struct AdaptiveResult {
+    pub slow_streak: c_int,
+    pub fast_streak: c_int,
+    pub detect_every_n: c_int,
+    pub action: c_int,
     pub status: c_int,
 }
 
@@ -255,4 +267,173 @@ pub extern "C" fn ht_prepare_sprite(alpha: *const u8, width: usize, height: usiz
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn ht_blend_sprite(image: *mut u8, image_width: usize, image_height: usize, row_stride: isize, premultiplied: *const u8, inverse: *const u8, sprite_width: usize, sprite_height: usize, x: c_int, y: c_int) -> c_int {
     ui::blend_sprite(image, image_width, image_height, row_stride, premultiplied, inverse, sprite_width, sprite_height, x, y)
+}
+
+// ---- Application state machines ----
+#[no_mangle]
+pub extern "C" fn ht_adapt_update(
+    adaptive: c_int,
+    frame_ms: f64,
+    target_fps: f64,
+    current_every: c_int,
+    base_every: c_int,
+    max_every: c_int,
+    slow_streak: c_int,
+    fast_streak: c_int,
+    output: *mut c_int,
+) -> c_int {
+    if output.is_null() || (adaptive != 0 && target_fps == 0.0) {
+        return -1;
+    }
+    let result = app::adapt_update(
+        adaptive != 0, frame_ms, target_fps, current_every, base_every, max_every,
+        slow_streak, fast_streak,
+    );
+    unsafe { std::ptr::copy_nonoverlapping(result.as_ptr(), output, 4) };
+    0
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn ht_adapt_update_fast(
+    adaptive: c_int,
+    frame_ms: f64,
+    target_fps: f64,
+    current_every: c_int,
+    base_every: c_int,
+    max_every: c_int,
+    slow_streak: c_int,
+    fast_streak: c_int,
+) -> AdaptiveResult {
+    if adaptive != 0 && target_fps == 0.0 {
+        return AdaptiveResult {
+            slow_streak, fast_streak, detect_every_n: current_every, action: 0, status: -1,
+        };
+    }
+    let result = app::adapt_update(
+        adaptive != 0, frame_ms, target_fps, current_every, base_every, max_every,
+        slow_streak, fast_streak,
+    );
+    AdaptiveResult {
+        slow_streak: result[0], fast_streak: result[1], detect_every_n: result[2],
+        action: result[3], status: 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ht_adapt_create(
+    adaptive: c_int,
+    target_fps: f64,
+    base_every: c_int,
+    max_every: c_int,
+    current_every: c_int,
+    slow_streak: c_int,
+    fast_streak: c_int,
+) -> *mut c_void {
+    if adaptive != 0 && target_fps == 0.0 {
+        return std::ptr::null_mut();
+    }
+    Box::into_raw(Box::new(app::AdaptiveController::new(
+        adaptive != 0, target_fps, base_every, max_every, current_every,
+        slow_streak, fast_streak,
+    ))) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ht_adapt_call_fast(
+    handle: *mut c_void,
+    frame_ms: f64,
+    current_every: c_int,
+) -> AdaptiveResult {
+    if handle.is_null() {
+        return AdaptiveResult {
+            slow_streak: 0, fast_streak: 0, detect_every_n: current_every,
+            action: 0, status: -1,
+        };
+    }
+    let result = (*(handle as *mut app::AdaptiveController)).call(frame_ms, current_every);
+    AdaptiveResult {
+        slow_streak: result[0], fast_streak: result[1], detect_every_n: result[2],
+        action: result[3], status: 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ht_adapt_destroy(handle: *mut c_void) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle as *mut app::AdaptiveController));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ht_fps_mean(values: *const f64, len: usize) -> f64 {
+    app::fps_mean(values, len)
+}
+
+// ---- Configuration helpers ----
+#[no_mangle]
+pub unsafe extern "C" fn ht_config_deep_merge(
+    base: *const c_char,
+    override_json: *const c_char,
+    output: *mut *mut c_char,
+) -> c_int {
+    if base.is_null() || override_json.is_null() || output.is_null() {
+        return -1;
+    }
+    *output = std::ptr::null_mut();
+    let base = match CStr::from_ptr(base).to_str() {
+        Ok(value) => value,
+        Err(_) => return -2,
+    };
+    let override_json = match CStr::from_ptr(override_json).to_str() {
+        Ok(value) => value,
+        Err(_) => return -2,
+    };
+    let merged = match config::deep_merge_json(base, override_json) {
+        Ok(value) => value,
+        Err(_) => return -3,
+    };
+    let merged = match CString::new(merged) {
+        Ok(value) => value,
+        Err(_) => return -4,
+    };
+    *output = merged.into_raw();
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ht_config_path(
+    root: *const c_char,
+    raw: *const c_char,
+    output: *mut *mut c_char,
+) -> c_int {
+    if root.is_null() || raw.is_null() || output.is_null() {
+        return -1;
+    }
+    *output = std::ptr::null_mut();
+    let root = match CStr::from_ptr(root).to_str() {
+        Ok(value) => value,
+        Err(_) => return -2,
+    };
+    let raw = match CStr::from_ptr(raw).to_str() {
+        Ok(value) => value,
+        Err(_) => return -2,
+    };
+    let path = match config::resolve_path(root, raw) {
+        Ok(value) => value,
+        Err(_) => return -3,
+    };
+    let path = match CString::new(path) {
+        Ok(value) => value,
+        Err(_) => return -4,
+    };
+    *output = path.into_raw();
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ht_config_string_free(value: *mut c_char) {
+    if !value.is_null() {
+        drop(CString::from_raw(value));
+    }
 }
