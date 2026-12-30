@@ -50,17 +50,26 @@ def draw_landmarks(img: np.ndarray, hands, connections) -> None:
             cv2.circle(img, tuple(p), 2, (255, 255, 255), -1, cv2.LINE_AA)
 
 
+def _status_state(paused: bool, enabled: bool, backend: str) -> tuple[str, tuple[int, int, int]]:
+    if paused:
+        return "ПАУЗА", WARN
+    if not enabled or backend == "dry_run":
+        return "СУХОЙ ЗАПУСК", ACCENT
+    return "УПРАВЛЕНИЕ", GOOD
+
+
 def draw_status(img: np.ndarray, *, gesture: str, paused: bool, enabled: bool,
                 backend: str, last_action: str = "", cursor=None,
-                detect_ms: float = 0.0, message: str = "") -> None:
+                detect_ms: float = 0.0, message: str = "",
+                hand_side: str = "—", fingers: str = "") -> None:
     h, w = img.shape[:2]
-    state = "ПАУЗА" if paused else ("СУХОЙ ЗАПУСК" if not enabled else "УПРАВЛЕНИЕ")
-    state_col = WARN if paused else (ACCENT if not enabled else GOOD)
+    state, state_col = _status_state(paused, enabled, backend)
     top = [(state, 18, state_col, True),
            (f"жест: {GESTURE_LABELS.get(gesture, gesture)}", 16, LIGHT, False),
            (f"backend: {backend}", 15, MUTED, False)]
     bottom = [(f"последнее действие: {last_action or '—'}", 15, LIGHT, False),
               (f"курсор: {f'({int(cursor[0])}, {int(cursor[1])})' if cursor else '—'}", 15, MUTED, False),
+              (f"рука: {hand_side} · пальцы: {fingers or '—'}", 15, MUTED, False),
               (f"det {detect_ms:.0f} мс", 15, MUTED, False)]
 
     def width(items: list[tuple], gap: int = 16) -> int:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import sys
+import types
 from pathlib import Path
 
 import cv2
@@ -19,7 +20,11 @@ sys.path.insert(0, str(ROOT))
 
 from handtrack.actions import ActionDispatcher, parse_action          # noqa: E402
 from handtrack.app import ControlApp, EventLog, Frame                    # noqa: E402
-from handtrack.backends import DryRunBackend, normalize_key              # noqa: E402
+from handtrack import backends as backends_mod                           # noqa: E402
+from handtrack import ui                                                 # noqa: E402
+from handtrack.backends import (DryRunBackend, PyAutoGUIBackend,          # noqa: E402
+                                Win32Backend, _win32_vk, normalize_key,
+                                resolve_backend)
 from handtrack.camera import CameraStream                                # noqa: E402
 from handtrack.config import DEFAULTS, Config                            # noqa: E402
 from handtrack.filters import OneEuroFilter, PointSmoother               # noqa: E402
@@ -119,6 +124,7 @@ def test_config_yaml_matches_defaults():
 def test_config_defaults_and_override():
     cfg = make_cfg()
     assert cfg.get("tracking.max_hands") == 1
+    assert cfg.get("control.hand") == "auto"
     assert cfg.get("does.not.exist", "fallback") == "fallback"
     cfg.set("control.cooldown_sec", 2.5)
     assert cfg.get("control.cooldown_sec") == 2.5
@@ -130,6 +136,13 @@ def test_every_gesture_has_action_and_russian_label():
         assert gesture.value in GESTURE_LABELS
         if gesture is not Gesture.NONE:   # у «нет жеста» действия по определению нет
             assert gesture.value in cfg.get("actions")
+
+
+def test_horns_and_shaka_labels_explain_fingers():
+    assert "указательный" in GESTURE_LABELS["horns"]
+    assert "мизинец" in GESTURE_LABELS["horns"]
+    assert "большой" in GESTURE_LABELS["shaka"]
+    assert "мизинец" in GESTURE_LABELS["shaka"]
 
 
 # ---------- фильтры ----------
@@ -208,6 +221,7 @@ def test_recognizer_just_changed_and_held():
     rec = GestureRecognizer(make_cfg(**{"gestures.debounce_frames": 2}))
     hand = make_hand((0, 1, 0, 0, 0))
     assert rec.update(hand) is Gesture.NONE
+    assert rec.last_raw["main"] is Gesture.POINT
     assert rec.update(hand) is Gesture.POINT
     assert rec.just_changed()
     assert rec.held_frames() == 0
@@ -236,6 +250,21 @@ def test_gesture_table():
     for pattern, expected in HEURISTIC_TABLE.items():
         hand = make_hand(pattern)
         assert rec.raw_gesture(hand, "x") is expected, (pattern, expected)
+
+
+def test_thumb_state_does_not_break_basic_gestures():
+    rec = GestureRecognizer(make_cfg(**{"gestures.use_ml": False}))
+    cases = [
+        ((1, 1, 0, 0, 0), Gesture.POINT),
+        ((1, 1, 1, 0, 0), Gesture.TWO),       # большой поднят — всё ещё два пальца
+        ((1, 1, 1, 1, 0), Gesture.THREE),
+        ((0, 1, 1, 1, 1), Gesture.OPEN),
+        ((1, 0, 0, 0, 0), Gesture.FIST),
+        ((0, 1, 0, 0, 1), Gesture.HORNS),
+        ((1, 0, 0, 0, 1), Gesture.SHAKA),
+    ]
+    for pattern, expected in cases:
+        assert rec.raw_gesture(make_hand(pattern), "x") is expected, pattern
 
 
 def test_pinch_beats_finger_table():
@@ -352,6 +381,130 @@ def test_normalize_key_aliases():
     assert normalize_key("a", "pyautogui") == "a"
 
 
+class _FakeRealBackend:
+    name = "fake"
+
+    def screen_size(self):
+        return (800, 600)
+
+
+def test_auto_backend_on_windows_uses_pyautogui_without_display(monkeypatch):
+    monkeypatch.setattr(backends_mod.sys, "platform", "win32")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(backends_mod, "PyAutoGUIBackend", _FakeRealBackend)
+    backend = resolve_backend(make_cfg(**{"control.backend": "auto"}))
+    assert isinstance(backend, _FakeRealBackend)
+    assert backend.screen_size() == (800, 600)
+
+
+def test_auto_backend_on_linux_falls_back_to_xdotool(monkeypatch):
+    def broken_pyautogui():
+        raise RuntimeError("нет дисплея")
+
+    class FakeXdotool(_FakeRealBackend):
+        name = "xdotool"
+
+    monkeypatch.setattr(backends_mod.sys, "platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(backends_mod, "PyAutoGUIBackend", broken_pyautogui)
+    monkeypatch.setattr(backends_mod, "XdotoolBackend", FakeXdotool)
+    backend = resolve_backend(make_cfg(**{"control.backend": "auto"}))
+    assert isinstance(backend, FakeXdotool)
+
+
+def test_auto_backend_on_linux_without_display_is_dry_run(monkeypatch):
+    monkeypatch.setattr(backends_mod.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    backend = resolve_backend(make_cfg(**{"control.backend": "auto"}))
+    assert isinstance(backend, DryRunBackend)
+
+
+def test_explicit_backend_failure_is_not_silent_dry_run(monkeypatch):
+    def broken_pyautogui():
+        raise RuntimeError("модуль не установлен")
+
+    monkeypatch.setattr(backends_mod, "PyAutoGUIBackend", broken_pyautogui)
+    with pytest.raises(RuntimeError, match="не запустился"):
+        resolve_backend(make_cfg(**{"control.backend": "pyautogui"}))
+
+
+def test_pyautogui_backend_probes_screen_size(monkeypatch):
+    fake = types.SimpleNamespace(
+        FAILSAFE=False, PAUSE=0,
+        size=lambda: types.SimpleNamespace(width=1920, height=1080),
+    )
+    monkeypatch.setitem(sys.modules, "pyautogui", fake)
+    backend = PyAutoGUIBackend()
+    assert backend.screen_size() == (1920, 1080)
+
+    fake.size = lambda: types.SimpleNamespace(width=0, height=0)
+    with pytest.raises(RuntimeError, match="размер экрана"):
+        PyAutoGUIBackend()
+
+
+class _FakeUser32:
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def GetSystemMetrics(self, index):
+        return 1920 if index == 0 else 1080
+
+    def SetCursorPos(self, x, y):
+        self.calls.append(("move", x, y))
+        return 1
+
+    def mouse_event(self, flags, dx, dy, data, extra):
+        self.calls.append(("mouse", flags, data))
+
+    def keybd_event(self, vk, scan, flags, extra):
+        self.calls.append(("key", vk, flags))
+
+
+def test_win32_fallback_backend_moves_and_presses_keys():
+    user32 = _FakeUser32()
+    backend = Win32Backend(user32=user32)
+    assert backend.screen_size() == (1920, 1080)
+    backend.move_to(10, 20)
+    backend.click("left", 1)
+    backend.hotkey(["ctrl", "c"])
+    backend.scroll(-2)
+    assert ("move", 10, 20) in user32.calls
+    assert ("mouse", Win32Backend._LEFT_DOWN, 0) in user32.calls
+    assert ("mouse", Win32Backend._LEFT_UP, 0) in user32.calls
+    assert ("mouse", Win32Backend._WHEEL, -240) in user32.calls
+    key_events = [c for c in user32.calls if c[0] == "key"]
+    assert key_events[0][1] == _win32_vk("ctrl")
+    assert key_events[1][1] == _win32_vk("c")
+    assert key_events[2][1] == _win32_vk("c")
+    assert key_events[3][1] == _win32_vk("ctrl")
+    assert _win32_vk("right") == 0x27
+    assert _win32_vk("f5") == 0x74
+
+
+def test_auto_backend_on_windows_falls_back_to_win32(monkeypatch):
+    def broken_pyautogui():
+        raise RuntimeError("пакет не установлен")
+
+    class FakeWin32(_FakeRealBackend):
+        name = "win32"
+
+    monkeypatch.setattr(backends_mod.sys, "platform", "win32")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setattr(backends_mod, "PyAutoGUIBackend", broken_pyautogui)
+    monkeypatch.setattr(backends_mod, "Win32Backend", FakeWin32)
+    backend = resolve_backend(make_cfg(**{"control.backend": "auto"}))
+    assert isinstance(backend, FakeWin32)
+
+
+def test_ui_status_uses_actual_backend():
+    assert ui._status_state(False, True, "pyautogui")[0] == "УПРАВЛЕНИЕ"
+    assert ui._status_state(False, True, "dry_run")[0] == "СУХОЙ ЗАПУСК"
+    assert ui._status_state(False, False, "pyautogui")[0] == "СУХОЙ ЗАПУСК"
+    assert ui._status_state(True, True, "pyautogui")[0] == "ПАУЗА"
+
+
 # ---------- приложение ----------
 
 class _FakeTracker:
@@ -382,6 +535,9 @@ def make_app(hands, **cfg_overrides):
     app.show_help = False
     app.message, app._msg_until = "", 0.0
     app.gesture = "none"
+    app.raw_gesture = "none"
+    app.hand_side = "—"
+    app.fingers = ""
     app.cursor = None
     app.hands_seen = 0
     app._hand_present = False
@@ -398,6 +554,9 @@ def test_app_step_dispatches_pinch_click():
     app.step(frame)
     assert ("click", ("left", 1)) in app.backend.history
     assert app.dispatcher.history and app.dispatcher.history[-1].gesture == "pinch"
+    assert app.hand_side == "Right"
+    assert app.fingers == "01000"
+    assert app.raw_gesture == "pinch"
 
 
 def test_app_logs_hand_lost_and_found():

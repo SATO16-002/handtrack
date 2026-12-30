@@ -85,6 +85,9 @@ class ControlApp:
         self.window_title = str(cfg.get("control.window_title", "Жестовое управление ПК"))
         self.message, self._msg_until = "", 0.0
         self.gesture = "none"
+        self.raw_gesture = "none"
+        self.hand_side = "—"
+        self.fingers = ""
         self.cursor: tuple[float, float] | None = None
         self.hands_seen = 0
         self._hand_present = False
@@ -163,6 +166,8 @@ class ControlApp:
         self.hands_seen = len(hands)
 
         hand = self._choose_hand(hands)
+        self.hand_side = hand.handedness if hand is not None else "—"
+        self.fingers = "".join(str(int(x)) for x in (hand.fingers or [])) if hand is not None else ""
         if hand is None:
             self.smoother.reset()
         sx, sy, jumped = (self.smoother(hand.index_tip[0], hand.index_tip[1], frame.dt)
@@ -177,6 +182,7 @@ class ControlApp:
 
         gesture = self.gestures.update(hand, key="main")
         self.gesture = gesture.value
+        self.raw_gesture = getattr(self.gestures, "last_raw", {}).get("main", gesture).value
         self.cursor = cursor
 
         self.dispatcher.process(
@@ -204,6 +210,7 @@ class ControlApp:
             enabled=self.dispatcher.enabled, backend=self.backend.name,
             last_action=self.dispatcher.last_action, cursor=self.dispatcher.cursor_pos,
             detect_ms=self.tracker.detect_ms, message=self.message,
+            hand_side=getattr(self, "hand_side", "—"), fingers=getattr(self, "fingers", ""),
         )
         return out
 

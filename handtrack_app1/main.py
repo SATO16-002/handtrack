@@ -34,7 +34,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="не выполнять действия ОС")
     ap.add_argument("--no-preview", action="store_true", help="не показывать окно")
     ap.add_argument("--no-cursor", action="store_true", help="не двигать курсор")
-    ap.add_argument("--backend", choices=["auto", "pyautogui", "xdotool", "dry_run"])
+    ap.add_argument("--backend", choices=["auto", "pyautogui", "win32", "xdotool", "dry_run"])
     ap.add_argument("--trigger", choices=["edge", "hold"])
     ap.add_argument("--list-actions", action="store_true", help="показать карту жестов и выйти")
     ap.add_argument("--verbose", "-v", action="store_true")
@@ -80,9 +80,15 @@ def main() -> int:
         print(f"Ошибка запуска: {e}", file=sys.stderr)
         return 1
 
+    dry = not app.dispatcher.enabled or app.backend.name == "dry_run"
     print(f"Запущено: {app.cap.info()} | backend={app.backend.name} | "
-          f"{'DRY RUN' if not app.dispatcher.enabled or app.backend.name == 'dry_run' else 'УПРАВЛЕНИЕ'} | "
+          f"{'DRY RUN (действия не выполняются)' if dry else 'УПРАВЛЕНИЕ'} | "
           f"ядра={_rust.native_info()}")
+    if dry and not args.dry_run:
+        print("ВНИМАНИЕ: настоящий бэкенд ОС не запустился, поэтому курсор и клавиши "
+              "управляться не будут. Выполните: pip install -r requirements.txt "
+              "(на Windows/macOS нужен pyautogui; в строке запуска должно быть "
+              "backend=pyautogui/win32 и УПРАВЛЕНИЕ).", file=sys.stderr)
     print("P — пауза, M — зеркало, S — сохранить журнал, H — справка, Q — выход")
 
     try:

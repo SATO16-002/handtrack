@@ -56,7 +56,7 @@ DEFAULTS: dict[str, Any] = {
     "control": {
         "enabled": True,
         "backend": "auto",
-        "hand": "Right",
+        "hand": "auto",
         "trigger": "edge",
         "hold_frames": 6,
         "cooldown_sec": 0.6,
