@@ -1,15 +1,17 @@
 # handtrack
 
-Гибридное приложение отслеживания рук: Python управляет камерой, MediaPipe и
-интерфейсом, а горячие численные ядра выполняются на Rust.
+Бесконтактное управление ПК жестами рук: веб-камера, MediaPipe и численные
+ядра на Rust (с Python-fallback), а действия ОС — через pyautogui/xdotool
+или безопасный dry-run.
 
-Основной проект находится в `handtrack_app1/`. Сборка native-модуля и полный
-описание запуска — в [`handtrack_app1/README.md`](handtrack_app1/README.md).
+Основной проект находится в `handtrack_app1/`. Полное описание — в
+[`handtrack_app1/README.md`](handtrack_app1/README.md).
 
 ```bash
 cd handtrack_app1
-python tools/build_rust.py
-python main.py
+pip install -r requirements.txt
+python main.py --dry-run      # безопасная проверка без реальных действий
+python main.py                # управление ПК жестами
 ```
 
 Без собранной Rust-библиотеки приложение автоматически использует исходную

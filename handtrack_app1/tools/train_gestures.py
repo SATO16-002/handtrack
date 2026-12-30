@@ -111,7 +111,8 @@ def evaluate() -> None:
     d = np.load(DATA, allow_pickle=True)
     X, y = d["X"].astype(np.float32), d["y"]
     from handtrack.gestures import MLPGestureClassifier
-    model = MLPGestureClassifier(ROOT / "models" / "gesture_mlp.npz")
+    cfg = Config.load("config.yaml")
+    model = MLPGestureClassifier(ROOT / cfg.get("gestures.ml_model_path", "models/gesture_mlp.npz"))
     pred = [model.predict(x)[0] for x in X]
     print(classification_report(y, pred))
 
@@ -124,6 +125,7 @@ def main() -> int:
     c.add_argument("--count", type=int, default=200)
     t = sub.add_parser("train")
     t.add_argument("--hidden", type=int, default=64)
+    t.add_argument("--epochs", type=int, default=400)
     sub.add_parser("eval")
     args = ap.parse_args()
 
@@ -131,7 +133,7 @@ def main() -> int:
     if args.cmd == "collect":
         collect(args.label, args.count, cfg)
     elif args.cmd == "train":
-        train(cfg, hidden=args.hidden)
+        train(cfg, hidden=args.hidden, epochs=args.epochs)
     else:
         evaluate()
     return 0

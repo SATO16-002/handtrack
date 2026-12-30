@@ -193,6 +193,10 @@ class CameraStream:
     def read(self) -> tuple[bool, np.ndarray | None]:
         """Возвращает последний доступный кадр (без очереди устаревших)."""
         if not self.threaded:
+            with self._lock:
+                if self._last_seq < self._seq and self._frame is not None:
+                    self._last_seq = self._seq
+                    return True, self._frame
             ok, frame = self.cap.read()
             if not ok or frame is None:
                 return False, None

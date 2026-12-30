@@ -1,10 +1,11 @@
-# Конфигурация Hand Tracker. Приложение только отслеживает руки и жесты.
+# Бесконтактное управление ПК: жесты → клавиши, мышь, команды.
+# Все ключи совпадают с DEFAULTS в handtrack/config.py.
 
 camera:
   index: 0
   width: 1280
   height: 720
-  source: null          # путь к видеофайлу вместо камеры
+  source: null          # путь к видеофайлу вместо камеры (для проверки)
   threaded: true        # захват в отдельном потоке: свежий кадр, без очереди драйвера
   mjpg: true            # MJPG вместо YUYV: на 720p это разница 10 -> 30 fps
   flip: true            # зеркалить кадр (как в зеркале)
@@ -14,63 +15,69 @@ camera:
   exposure: null
 
 tracking:
-  max_hands: 2
+  max_hands: 1          # для управления хватает одной руки, детекция быстрее
   detection_confidence: 0.6
   tracking_confidence: 0.5
   model_path: models/hand_landmarker.task
   detect_every_n: 1     # 2 на слабом железе: +40-60% FPS
   threaded: true        # детекция в отдельном потоке от захвата
+  mirrored: true        # инвертировать Left/Right (кадр зеркальный)
 
 smoothing:
   alpha: 0.4            # EMA, если one_euro: false
-  max_jump: 140         # порог «телепорта» руки, px
+  max_jump: 140         # порог «телепорта» руки, px — курсор не прыгает
   one_euro: true        # адаптивный фильтр: нет дрожания и нет задержки
   min_cutoff: 1.2
   beta: 0.03
 
-pose:
-  enabled: true                            # отслеживать корпус: плечи, ключицы, локти
-  model_path: models/pose_landmarker_full.task      # full точнее lite на локтях
-  fallback_model_path: models/pose_landmarker_lite.task
-  detect_every_n: 2       # корпус движется медленно — можно детектировать реже кистей
-  threaded: true
-  detection_confidence: 0.6
-  tracking_confidence: 0.6
-  min_visibility: 0.6     # ниже этого порога сустав считается не видимым
-  show_labels: true       # подписи локтей (с углом) и плеч
-  show_helpers: true      # доп. точки: шея, грудь, середины плеча и предплечья
-  fuse_hands: true        # сшивать конец предплечья с запястьем кисти
-  smooth_min_cutoff: 0.8  # 1-Euro для точек позы: меньше — сильнее сглаживание
-  smooth_beta: 0.02
-
 gestures:
-  debounce_frames: 6    # жест должен держаться N кадров
+  debounce_frames: 6    # жест должен держаться N кадров подряд
   pinch_on: 0.32        # гистерезис щипка
   pinch_off: 0.42
   use_ml: true          # MLP, если обучен (tools/train_gestures.py)
   ml_model_path: models/gesture_mlp.npz
   ml_min_proba: 0.65
 
-ui:
-  show_landmarks: true  # скелет кисти
-  show_numbers: false   # номера 21 точки
-  show_hud: true
-  show_telemetry: true  # панель состояния + журнал событий
-  telemetry_side: auto     # auto | left | right — панель уходит от рук
-  panel_margin: 0.15       # мёртвая зона у центра: панель не реагирует на мелочи
-  panel_hold_frames: 45    # новое положение должно продержаться столько кадров
-  panel_cooldown_frames: 90  # пауза после переезда, чтобы панель не металась
+control:
+  enabled: true         # false = только наблюдение, без воздействия на ПК
+  backend: auto         # auto | pyautogui | xdotool | dry_run
+  hand: Right           # Right | Left | auto — рука, которая управляет
+  trigger: edge         # edge (по появлению жеста) | hold (после удержания)
+  hold_frames: 6        # доп. кадры удержания при trigger: hold
+  cooldown_sec: 0.6     # пауза между повторными срабатываниями одного жеста
+  pause_gesture: fist   # удержание этого жеста ставит/снимает паузу
+  pause_hold_sec: 1.5   # сколько держать pause_gesture
+  preview: true         # окно со статусом и скелетом руки
+  window_title: "Жестовое управление ПК"
+  cursor:
+    enabled: true
+    mode: always        # always (при любой видимой руке) | gesture (только gesture)
+    gesture: point
+    smoothing: 0.45     # EMA поверх 1-Euro (меньше = плавнее)
+    deadzone_px: 6      # игнорировать микросмещение
+    screen_margin: 0.02 # отступ от краёв экрана, доля
+    dry_screen: [1920, 1080]  # размер экрана в режиме dry_run
+
+# Действия по жестам. Типы:
+#   none | cursor | click | double_click | right_click
+#   key (key) | hotkey (keys) | scroll (direction, amount) | command (cmd) | toggle_pause
+# command выполняется через shell — прописывайте только доверенные команды.
+actions:
+  point: cursor
+  pinch: {type: click}
+  two: {type: key, key: right}
+  three: {type: key, key: left}
+  open: {type: none}
+  fist: {type: none}                       # зарезервировано под паузу
+  horns: {type: hotkey, keys: [ctrl, c]}
+  shaka: {type: hotkey, keys: [ctrl, v]}
+  ok: {type: command, cmd: ""}             # пустая команда = отключено
 
 log:
-  maxlen: 200           # сколько событий держать в памяти
-
-output:
-  dir: output
+  maxlen: 100
+  file: null            # например control.jsonl — журнал срабатываний
 
 perf:
   adaptive: true        # при нехватке скорости снижать частоту детекции
   target_fps: 30
   max_detect_every: 3
-
-debug:
-  profile: true
