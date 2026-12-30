@@ -120,6 +120,9 @@ class ActionDispatcher:
         self._scroll_gesture: str | None = None
         self._scroll_y: float | None = None
         self._scroll_residual = 0.0
+        self.scroll_active = False
+        self.scroll_direction = 0      # +1 вверх, -1 вниз
+        self.scroll_offset = 0.0       # -1..1: остаток движения до следующего щелчка
 
     # ---------- внутренние помощники ----------
     def _record(self, result: ActionResult, now: float) -> None:
@@ -188,11 +191,17 @@ class ActionDispatcher:
         self._scroll_gesture = None
         self._scroll_y = None
         self._scroll_residual = 0.0
+        self.scroll_active = False
+        self.scroll_direction = 0
+        self.scroll_offset = 0.0
 
     def _scroll_follow(self, gesture: str, spec: dict[str, Any],
                        cursor: tuple[float, float] | None, jumped: bool) -> None:
         """Прокрутка движением руки: рука вверх — страница вверх, вниз — вниз."""
         if cursor is None or jumped or self._scroll_gesture != gesture or self._scroll_y is None:
+            self.scroll_active = cursor is not None and not jumped
+            self.scroll_direction = 0
+            self.scroll_offset = 0.0
             self._scroll_gesture = gesture if cursor is not None and not jumped else None
             self._scroll_y = float(cursor[1]) if cursor is not None and not jumped else None
             self._scroll_residual = 0.0
@@ -200,6 +209,11 @@ class ActionDispatcher:
 
         dy = float(cursor[1]) - self._scroll_y
         self._scroll_y = float(cursor[1])
+        self.scroll_active = True
+        if dy < 0:
+            self.scroll_direction = 1
+        elif dy > 0:
+            self.scroll_direction = -1
         self._scroll_residual += dy
         px = float(spec.get("px_per_click", 32))
         if px <= 0:
@@ -208,8 +222,10 @@ class ActionDispatcher:
         if clicks:
             self._scroll_residual += clicks * px
             self.backend.scroll(clicks)
+            self.scroll_direction = 1 if clicks > 0 else -1
             self.last_action = "прокрутка вниз" if clicks < 0 else "прокрутка вверх"
             logger.debug("жест %s -> прокрутка %s", gesture, clicks)
+        self.scroll_offset = max(-1.0, min(1.0, self._scroll_residual / px))
 
     def _execute(self, gesture: str, spec: dict[str, Any], now: float) -> ActionResult | None:
         kind = spec["type"]
@@ -297,6 +313,9 @@ class ActionDispatcher:
             self._active_frames = 0
             self._hold_fired = False
             return []
+
+        if spec["type"] != "scroll_follow":
+            self._reset_scroll()
 
         if spec["type"] == "scroll_follow":
             self._scroll_follow(gesture, spec, cursor, jumped)

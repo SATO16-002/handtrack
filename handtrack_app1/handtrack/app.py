@@ -239,6 +239,12 @@ class ControlApp:
             return out
         if self.show_skeleton and hands:
             ui.draw_landmarks(out, hands, CONNECTIONS)
+        if getattr(self.dispatcher, "scroll_active", False) and self.cursor is not None:
+            ui.draw_scroll_wheel(
+                out, self.cursor,
+                direction=getattr(self.dispatcher, "scroll_direction", 0),
+                offset=getattr(self.dispatcher, "scroll_offset", 0.0),
+            )
         if self.message and time.time() > self._msg_until:
             self.message = ""
         ui.draw_status(

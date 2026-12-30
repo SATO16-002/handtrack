@@ -342,8 +342,10 @@ def test_scroll_follow_uses_hand_vertical_motion():
 
     feed(360, now=0.00)
     assert scrolls() == []                    # первая точка — только база
+    assert disp.scroll_active and disp.scroll_direction == 0
     feed(392, now=0.03)                       # рука вниз на 32 px
     assert scrolls() == [-1]
+    assert disp.scroll_active and disp.scroll_direction == -1
     feed(400, now=0.06)                       # ещё 8 px — меньше щелчка, копим остаток
     assert scrolls() == [-1]
     feed(384, now=0.09)                       # вверх на 16 px: остаток +8-16 не даёт щелчка
@@ -352,8 +354,10 @@ def test_scroll_follow_uses_hand_vertical_motion():
     assert scrolls() == [-1, 1]
 
     feed(360, gesture="none", now=0.15)       # жест отпущен — состояние прокрутки сброшено
+    assert not disp.scroll_active and disp.scroll_direction == 0
     feed(100, now=0.18)                       # новый захват в другой точке не должен дёргать страницу
     assert scrolls() == [-1, 1]
+    assert disp.scroll_active
 
 
 def test_disabled_control_never_fires():
@@ -544,6 +548,14 @@ def test_auto_backend_on_windows_falls_back_to_win32(monkeypatch):
     assert isinstance(backend, FakeWin32)
 
 
+def test_scroll_wheel_indicator_draws_only_when_present():
+    img = np.zeros((240, 320, 3), np.uint8)
+    ui.draw_scroll_wheel(img, None, direction=-1)
+    assert not img.any()
+    ui.draw_scroll_wheel(img, (100, 120), direction=-1, offset=0.5)
+    assert img[70:170, 104:160].any()         # корпус/стрелки справа от точки курсора
+
+
 def test_ui_status_uses_actual_backend():
     assert ui._status_state(False, True, "pyautogui")[0] == "УПРАВЛЕНИЕ"
     assert ui._status_state(False, True, "dry_run")[0] == "СУХОЙ ЗАПУСК"
@@ -631,6 +643,18 @@ def test_app_freezes_cursor_during_pinch():
     assert ("click", ("left", 1)) in app.backend.history
     assert ops(app.backend).count("move_to") == moves_after_point
     assert app.cursor == stable
+
+
+def test_app_scroll_wheel_state_follows_two_gesture():
+    app = make_app([make_hand((0, 1, 1, 0, 0))])
+    app.preview = True
+    frame = Frame(np.zeros((720, 1280, 3), np.uint8), ts_ms=0, dt=0.033)
+    app.step(frame)
+    assert app.dispatcher.scroll_active
+
+    app.tracker.hands = [make_hand((0, 1, 0, 0, 0))]
+    app.step(frame)
+    assert not app.dispatcher.scroll_active
 
 
 def test_app_logs_hand_lost_and_found():
