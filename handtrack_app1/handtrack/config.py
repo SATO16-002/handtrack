@@ -84,6 +84,7 @@ DEFAULTS: dict[str, Any] = {
         "three": {"type": "key", "key": "left"},
         "open": {"type": "none"},
         "fist": {"type": "none"},
+        "newtab": {"type": "hotkey", "keys": ["ctrl", "t"]},
         "ok": {"type": "command", "cmd": ""},
     },
     "log": {

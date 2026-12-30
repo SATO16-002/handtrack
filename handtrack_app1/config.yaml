@@ -72,6 +72,7 @@ actions:
   three: {type: key, key: left}
   open: {type: none}
   fist: {type: none}                       # зарезервировано под паузу
+  newtab: {type: hotkey, keys: [ctrl, t]}    # указательный + мизинец подняты -> новая вкладка
   ok: {type: command, cmd: ""}             # пустая команда = отключено
 
 log:

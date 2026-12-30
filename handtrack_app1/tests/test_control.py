@@ -263,8 +263,9 @@ def test_thumb_state_does_not_break_basic_gestures():
         ((1, 1, 1, 1, 0), Gesture.THREE),
         ((0, 1, 1, 1, 1), Gesture.OPEN),
         ((1, 0, 0, 0, 0), Gesture.FIST),
-        ((0, 1, 0, 0, 1), Gesture.NONE),   # бывшие «рога» убраны
-        ((1, 0, 0, 0, 1), Gesture.NONE),   # бывшая «шака» убрана
+        ((0, 1, 0, 0, 1), Gesture.NEWTAB),
+        ((1, 1, 0, 0, 1), Gesture.NEWTAB),
+        ((1, 0, 0, 0, 1), Gesture.NONE),   # большой + мизинец без указательного — не жест
     ]
     for pattern, expected in cases:
         assert rec.raw_gesture(make_hand(pattern), "x") is expected, pattern
