@@ -50,6 +50,38 @@ def draw_landmarks(img: np.ndarray, hands, connections) -> None:
             cv2.circle(img, tuple(p), 2, (255, 255, 255), -1, cv2.LINE_AA)
 
 
+def draw_scroll_wheel(img: np.ndarray, center, direction: int = 0, offset: float = 0.0) -> None:
+    """Индикатор колесика мыши рядом с курсором, пока активна прокрутка жестом.
+
+    Рисуется только на время жеста: вызывающий код не вызывает функцию после
+    того, как жест убран, поэтому колесико исчезает вместе с жестом.
+    direction: +1 — прокрутка вверх, -1 — вниз, 0 — направление ещё не задано.
+    """
+    if center is None or img is None:
+        return
+    h, w = img.shape[:2]
+    cx = int(min(max(center[0] + 34, 22), max(22, w - 22)))
+    cy = int(min(max(center[1], 46), max(46, h - 46)))
+    half_w, half_h = 16, 42
+    _panel(img, cx - half_w, cy - half_h, cx + half_w, cy + half_h, 0.82)
+    cv2.rectangle(img, (cx - half_w, cy - half_h), (cx + half_w, cy + half_h), LIGHT, 1, cv2.LINE_AA)
+
+    up_col = ACCENT if direction > 0 else MUTED
+    down_col = ACCENT if direction < 0 else MUTED
+
+    def arrow(tip_y: int, base_y: int, color) -> None:
+        pts = np.array([[cx - 7, base_y], [cx + 7, base_y], [cx, tip_y]], np.int32)
+        cv2.fillPoly(img, [pts], color, cv2.LINE_AA)
+
+    arrow(cy - 34, cy - 23, up_col)
+    arrow(cy + 34, cy + 23, down_col)
+
+    # Само колесико: вертикальная линия и метка, смещённая остатком движения.
+    cv2.line(img, (cx, cy - 15), (cx, cy + 15), LIGHT, 2, cv2.LINE_AA)
+    tick_y = int(cy + max(-1.0, min(1.0, float(offset))) * 9)
+    cv2.line(img, (cx - 6, tick_y), (cx + 6, tick_y), ACCENT, 3, cv2.LINE_AA)
+
+
 def _status_state(paused: bool, enabled: bool, backend: str) -> tuple[str, tuple[int, int, int]]:
     if paused:
         return "ПАУЗА", WARN
