@@ -89,6 +89,11 @@ class ControlApp:
         self.hand_side = "—"
         self.fingers = ""
         self.cursor: tuple[float, float] | None = None
+        self.freeze_on_pinch = bool(cfg.get("control.cursor.freeze_on_pinch", True))
+        self.pinch_freeze_sec = max(0.0, float(cfg.get("control.cursor.pinch_freeze_sec", 0.18)))
+        self._stable_cursor: tuple[float, float] | None = None
+        self._frozen_cursor: tuple[float, float] | None = None
+        self._freeze_until = 0.0
         self.hands_seen = 0
         self._hand_present = False
         self._last_render = None
@@ -170,9 +175,9 @@ class ControlApp:
         self.fingers = "".join(str(int(x)) for x in (hand.fingers or [])) if hand is not None else ""
         if hand is None:
             self.smoother.reset()
-        sx, sy, jumped = (self.smoother(hand.index_tip[0], hand.index_tip[1], frame.dt)
-                          if hand is not None else (0.0, 0.0, False))
-        cursor = (sx, sy) if hand is not None else None
+            self._stable_cursor = None
+            self._frozen_cursor = None
+            self._freeze_until = 0.0
 
         present = hand is not None
         if present != self._hand_present:
@@ -183,10 +188,41 @@ class ControlApp:
         gesture = self.gestures.update(hand, key="main")
         self.gesture = gesture.value
         self.raw_gesture = getattr(self.gestures, "last_raw", {}).get("main", gesture).value
+
+        cursor: tuple[float, float] | None = None
+        dispatch_cursor: tuple[float, float] | None = None
+        jumped = False
+        if hand is not None:
+            now_mono = time.perf_counter()
+            freeze_on = bool(getattr(self, "freeze_on_pinch", True))
+            freeze_sec = max(0.0, float(getattr(self, "pinch_freeze_sec", 0.18)))
+            pinching = self.raw_gesture == "pinch" or self.gesture == "pinch"
+            frozen = getattr(self, "_frozen_cursor", None)
+            if freeze_on and pinching:
+                # Кончик указательного пальца при щипке уходит вниз/вбок.
+                # Замораживаем последнюю стабильную точку и не кормим ею
+                # сглаживатель, чтобы клик был точно там, где был палец до щипка.
+                if frozen is None:
+                    frozen = getattr(self, "_stable_cursor", None) or hand.index_tip
+                    self._frozen_cursor = frozen
+                self._freeze_until = now_mono + freeze_sec
+                cursor = frozen
+            elif freeze_on and frozen is not None and now_mono < getattr(self, "_freeze_until", 0.0):
+                cursor = frozen
+            else:
+                self._frozen_cursor = None
+                dt_s = min(max(frame.dt or 0.0, 0.001), 0.1)
+                sx, sy, jumped = self.smoother(hand.index_tip[0], hand.index_tip[1], dt_s)
+                cursor = (sx, sy)
+                dispatch_cursor = cursor
+                if not jumped:
+                    self._stable_cursor = cursor
+            # Во время заморозки dispatch_cursor остаётся None: физический
+            # курсор не двигаем, клик произойдёт там, где он уже стоит.
         self.cursor = cursor
 
         self.dispatcher.process(
-            gesture.value, hand=hand, cursor=cursor,
+            gesture.value, hand=hand, cursor=dispatch_cursor,
             frame_size=(self.w, self.h), dt=frame.dt, now=time.time(), jumped=jumped,
         )
 
