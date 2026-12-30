@@ -41,7 +41,7 @@ gestures:
 control:
   enabled: true         # false = только наблюдение, без воздействия на ПК
   backend: auto         # auto | pyautogui | xdotool | dry_run
-  hand: Right           # Right | Left | auto — рука, которая управляет
+  hand: auto            # Right | Left | auto — рука, которая управляет (auto = первая найденная)
   trigger: edge         # edge (по появлению жеста) | hold (после удержания)
   hold_frames: 6        # доп. кадры удержания при trigger: hold
   cooldown_sec: 0.6     # пауза между повторными срабатываниями одного жеста
@@ -69,8 +69,8 @@ actions:
   three: {type: key, key: left}
   open: {type: none}
   fist: {type: none}                       # зарезервировано под паузу
-  horns: {type: hotkey, keys: [ctrl, c]}
-  shaka: {type: hotkey, keys: [ctrl, v]}
+  horns: {type: hotkey, keys: [ctrl, c]}     # «рога»: указательный + мизинец подняты
+  shaka: {type: hotkey, keys: [ctrl, v]}     # «телефон/шака»: большой + мизинец подняты
   ok: {type: command, cmd: ""}             # пустая команда = отключено
 
 log:

@@ -22,13 +22,21 @@ python main.py --list-actions       # показать карту жестов �
 pip install -r requirements.txt
 ```
 
-Для реальных действий нужен один бэкенд (`control.backend: auto` пробует
-по порядку и всегда откатывается на безопасный `dry_run`):
+`requirements.txt` уже включает `pyautogui`. Режим `control.backend: auto`
+выбирает настоящий бэкенд по ОС и проверяет его при старте:
 
-| Среда | Бэкенд |
+| Среда | Что произойдёт |
 |---|---|
-| Linux (X11/Wayland) | `pip install pyautogui` или `apt install xdotool` |
-| Windows / macOS | `pip install pyautogui` |
+| Windows | pyautogui (переменные DISPLAY не нужны); если пакета нет — встроенный Win32-бэкенд |
+| macOS | pyautogui; в настройках может понадобиться разрешение Accessibility для терминала/Python |
+| Linux (X11) | pyautogui, при его отсутствии — xdotool (`apt install xdotool`) |
+| Linux (Wayland) | Нужна X11/Xorg-сессия: pyautogui/xdotool не двигают курсор в чистом Wayland |
+
+Если настоящий бэкенд недоступен, приложение запустится в `dry_run`, но
+громко сообщит об этом в терминале и покажет «СУХОЙ ЗАПУСК» в окне: жесты
+будут распознаваться, а курсор и клавиши ОС меняться не будут. В строке
+запуска должен быть настоящий бэкенд (`backend=pyautogui` или на Windows
+`backend=win32`) и слово `УПРАВЛЕНИЕ`.
 
 Модель `models/hand_landmarker.task` уже в репозитории. Если её нет,
 скачайте:
@@ -58,8 +66,8 @@ HANDTRACK_RUST=0 python main.py   # принудительно Python/NumPy-ве
 | Щипок (`pinch`) | клик левой кнопкой |
 | Два пальца (`two`) | клавиша `→` |
 | Три пальца (`three`) | клавиша `←` |
-| «Коза» (`horns`) | Ctrl+C |
-| «Шака» (`shaka`) | Ctrl+V |
+| «Рога» (`horns`): подняты указательный и мизинец, средний и безымянный согнуты | Ctrl+C |
+| «Телефон/шака» (`shaka`): подняты большой палец и мизинец, остальные согнуты | Ctrl+V |
 | Ладонь, кулак, «окей» | без действия (кулак зарезервирован под паузу) |
 
 Типы действий: `none`, `cursor`, `click`, `double_click`, `right_click`,

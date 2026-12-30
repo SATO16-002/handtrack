@@ -1,4 +1,4 @@
-"""Распознавание statically жестов: эвристики + дебаунс + опциональный MLP.
+"""Распознавание статичных жестов: эвристики + дебаунс + опциональный MLP.
 
 Названия жестов нейтральные (POINT, PINCH, FIST...): приложение не
 решает, что делать, — команды задаются в config.yaml (раздел actions).
@@ -40,24 +40,31 @@ GESTURE_LABELS: dict[str, str] = {
     "pinch": "щипок",
     "fist": "кулак",
     "open": "ладонь",
-    "horns": "коза",
-    "shaka": "шака",
+    "horns": "рога: указательный + мизинец",
+    "shaka": "телефон/шака: большой + мизинец",
     "ok": "окей",
 }
 
+# Паттерн: [большой, указательный, средний, безымянный, мизинец].
+# Для базовых жестов состояние большого пальца не учитывается: на практике
+# люди часто держат его приподнятым, и строгая таблица такие жесты теряла.
 HEURISTIC_TABLE: dict[tuple[int, ...], Gesture] = {
-    (0, 1, 0, 0, 0): Gesture.POINT,
-    (1, 1, 0, 0, 0): Gesture.POINT,
-    (0, 1, 1, 0, 0): Gesture.TWO,
-    (0, 1, 1, 1, 0): Gesture.THREE,
-    (1, 1, 1, 0, 0): Gesture.THREE,
-    (1, 1, 1, 1, 1): Gesture.OPEN,
-    (0, 1, 1, 1, 1): Gesture.OPEN,
-    (0, 0, 0, 0, 0): Gesture.FIST,
-    (1, 0, 0, 0, 0): Gesture.FIST,
-    (0, 1, 0, 0, 1): Gesture.HORNS,
-    (1, 0, 0, 0, 1): Gesture.SHAKA,
+    (thumb, index, middle, ring, pinky): gesture
+    for thumb in (0, 1)
+    for (index, middle, ring, pinky), gesture in (
+        ((1, 0, 0, 0), Gesture.POINT),
+        ((1, 1, 0, 0), Gesture.TWO),
+        ((1, 1, 1, 0), Gesture.THREE),
+        ((1, 1, 1, 1), Gesture.OPEN),
+        ((0, 0, 0, 0), Gesture.FIST),
+    )
 }
+HEURISTIC_TABLE.update({
+    # «рога»: подняты указательный и мизинец, средний и безымянный согнуты
+    (0, 1, 0, 0, 1): Gesture.HORNS,
+    # «телефон/шака»: подняты большой палец и мизинец, остальные согнуты
+    (1, 0, 0, 0, 1): Gesture.SHAKA,
+})
 
 GESTURE_ORDER = [g.value for g in Gesture if g is not Gesture.NONE]
 
@@ -141,6 +148,7 @@ class GestureRecognizer:
         self.min_proba = float(cfg.get("gestures.ml_min_proba", 0.65))
         self._pinching: dict[str, bool] = {}
         self.states: dict[str, GestureState] = {}
+        self.last_raw: dict[str, Gesture] = {}
         self.debounce = int(cfg.get("gestures.debounce_frames", 6))
         self.model: MLPGestureClassifier | None = None
         if cfg.get("gestures.use_ml", True):
@@ -182,6 +190,7 @@ class GestureRecognizer:
     def update(self, hand: Hand | None, key: str = "main") -> Gesture:
         st = self.states.setdefault(key, GestureState(debounce=self.debounce))
         raw = Gesture.NONE if hand is None else self.raw_gesture(hand, key)
+        self.last_raw[key] = raw
         return st.update(raw)
 
     def just_changed(self, key: str = "main") -> bool:
