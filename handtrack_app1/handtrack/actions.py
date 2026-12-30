@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 ACTION_TYPES = {
     "none", "cursor", "click", "double_click", "right_click",
-    "key", "hotkey", "scroll", "command", "toggle_pause",
+    "key", "hotkey", "scroll", "scroll_follow", "command", "toggle_pause",
 }
 
 
@@ -61,6 +61,15 @@ def parse_action(gesture: str, raw: Any) -> dict[str, Any]:
         spec.setdefault("amount", 3)
         if spec["direction"] not in ("up", "down"):
             raise ValueError(f"actions.{gesture}: direction должен быть up или down")
+    if kind == "scroll_follow":
+        spec.setdefault("px_per_click", 32)
+        try:
+            px = float(spec["px_per_click"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"actions.{gesture}: px_per_click должен быть числом") from exc
+        if px <= 0:
+            raise ValueError(f"actions.{gesture}: px_per_click должен быть положительным")
+        spec["px_per_click"] = px
     return spec
 
 
@@ -108,6 +117,9 @@ class ActionDispatcher:
         self._pause_toggled = False
         self._cursor_ema: tuple[float, float] | None = None
         self._last_screen_pos: tuple[float, float] | None = None
+        self._scroll_gesture: str | None = None
+        self._scroll_y: float | None = None
+        self._scroll_residual = 0.0
 
     # ---------- внутренние помощники ----------
     def _record(self, result: ActionResult, now: float) -> None:
@@ -171,6 +183,33 @@ class ActionDispatcher:
         self.backend.move_to(round(x), round(y))
         self._last_screen_pos = (x, y)
         self.cursor_pos = (round(x), round(y))
+
+    def _reset_scroll(self) -> None:
+        self._scroll_gesture = None
+        self._scroll_y = None
+        self._scroll_residual = 0.0
+
+    def _scroll_follow(self, gesture: str, spec: dict[str, Any],
+                       cursor: tuple[float, float] | None, jumped: bool) -> None:
+        """Прокрутка движением руки: рука вверх — страница вверх, вниз — вниз."""
+        if cursor is None or jumped or self._scroll_gesture != gesture or self._scroll_y is None:
+            self._scroll_gesture = gesture if cursor is not None and not jumped else None
+            self._scroll_y = float(cursor[1]) if cursor is not None and not jumped else None
+            self._scroll_residual = 0.0
+            return
+
+        dy = float(cursor[1]) - self._scroll_y
+        self._scroll_y = float(cursor[1])
+        self._scroll_residual += dy
+        px = float(spec.get("px_per_click", 32))
+        if px <= 0:
+            return
+        clicks = int(-self._scroll_residual / px)   # рука вниз (dy>0) -> прокрутка вниз (clicks<0)
+        if clicks:
+            self._scroll_residual += clicks * px
+            self.backend.scroll(clicks)
+            self.last_action = "прокрутка вниз" if clicks < 0 else "прокрутка вверх"
+            logger.debug("жест %s -> прокрутка %s", gesture, clicks)
 
     def _execute(self, gesture: str, spec: dict[str, Any], now: float) -> ActionResult | None:
         kind = spec["type"]
@@ -245,6 +284,7 @@ class ActionDispatcher:
             self._pause_toggled = False
 
         if not self.enabled or self.paused:
+            self._reset_scroll()
             return []
 
         # Движение курсора — непрерывное действие, не попадает в журнал срабатываний.
@@ -252,9 +292,14 @@ class ActionDispatcher:
 
         spec = self.actions.get(gesture)
         if spec is None or spec["type"] in ("none", "cursor"):
+            self._reset_scroll()
             self._active_gesture = gesture if gesture != "none" else None
             self._active_frames = 0
             self._hold_fired = False
+            return []
+
+        if spec["type"] == "scroll_follow":
+            self._scroll_follow(gesture, spec, cursor, jumped)
             return []
 
         if gesture == "none":
@@ -296,4 +341,5 @@ class ActionDispatcher:
         self._pause_toggled = False
         self._cursor_ema = None
         self._last_screen_pos = None
+        self._reset_scroll()
         self._last_fire.clear()

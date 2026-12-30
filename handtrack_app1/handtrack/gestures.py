@@ -34,7 +34,7 @@ class Gesture(str, Enum):
 GESTURE_LABELS: dict[str, str] = {
     "none": "нет жеста",
     "point": "указательный",
-    "two": "два пальца",
+    "two": "два пальца: прокрутка рукой",
     "three": "три пальца",
     "pinch": "щипок",
     "fist": "кулак",

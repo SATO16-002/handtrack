@@ -64,20 +64,20 @@ HANDTRACK_RUST=0 python main.py   # принудительно Python/NumPy-ве
 |---|---|
 | Указательный (`point`) | курсор за кончиком пальца |
 | Щипок (`pinch`) | клик левой кнопкой |
-| Два пальца (`two`) | клавиша `→` |
+| Указательный + средний (`two`) | прокрутка за движением руки вверх/вниз |
 | Три пальца (`three`) | клавиша `←` |
 | Указательный + мизинец (`newtab`) | Ctrl+T — новая вкладка |
 | Ладонь, кулак, «окей» | без действия (кулак зарезервирован под паузу) |
 
 Типы действий: `none`, `cursor`, `click`, `double_click`, `right_click`,
-`key` (`key`), `hotkey` (`keys`), `scroll` (`direction`, `amount`),
+`key` (`key`), `hotkey` (`keys`), `scroll` (`direction`, `amount`), `scroll_follow` (`px_per_click`),
 `command` (`cmd`), `toggle_pause`. Короткая запись тоже поддерживается:
 `key:right`, `hotkey:ctrl+c`, `command:...`.
 
 ```yaml
 actions:
   pinch: {type: click}
-  two:   {type: key, key: right}
+  two:   {type: scroll_follow, px_per_click: 32}
   ok:    {type: scroll, direction: down, amount: 5}
 ```
 

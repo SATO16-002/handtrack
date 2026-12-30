@@ -68,7 +68,7 @@ control:
 actions:
   point: cursor
   pinch: {type: click}
-  two: {type: key, key: right}
+  two: {type: scroll_follow, px_per_click: 32}  # указательный+средний: двигать руку вверх/вниз = прокрутка
   three: {type: key, key: left}
   open: {type: none}
   fist: {type: none}                       # зарезервировано под паузу
