@@ -27,17 +27,19 @@ class Gesture(str, Enum):
     PINCH = "pinch"
     FIST = "fist"
     OPEN = "open"
+    NEWTAB = "newtab"
     OK = "ok"
 
 
 GESTURE_LABELS: dict[str, str] = {
     "none": "нет жеста",
     "point": "указательный",
-    "two": "два пальца",
+    "two": "два пальца: прокрутка рукой",
     "three": "три пальца",
     "pinch": "щипок",
     "fist": "кулак",
     "open": "ладонь",
+    "newtab": "указательный + мизинец: новая вкладка",
     "ok": "окей",
 }
 
@@ -55,6 +57,11 @@ HEURISTIC_TABLE: dict[tuple[int, ...], Gesture] = {
         ((0, 0, 0, 0), Gesture.FIST),
     )
 }
+# Указательный и мизинец подняты, средний и безымянный согнуты -> новая вкладка.
+HEURISTIC_TABLE.update({
+    (0, 1, 0, 0, 1): Gesture.NEWTAB,
+    (1, 1, 0, 0, 1): Gesture.NEWTAB,
+})
 
 GESTURE_ORDER = [g.value for g in Gesture if g is not Gesture.NONE]
 

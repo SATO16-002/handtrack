@@ -80,10 +80,11 @@ DEFAULTS: dict[str, Any] = {
     "actions": {
         "point": "cursor",
         "pinch": {"type": "click"},
-        "two": {"type": "key", "key": "right"},
+        "two": {"type": "scroll_follow", "px_per_click": 32},
         "three": {"type": "key", "key": "left"},
         "open": {"type": "none"},
         "fist": {"type": "none"},
+        "newtab": {"type": "hotkey", "keys": ["ctrl", "t"]},
         "ok": {"type": "command", "cmd": ""},
     },
     "log": {

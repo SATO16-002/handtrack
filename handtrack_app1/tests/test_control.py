@@ -263,8 +263,9 @@ def test_thumb_state_does_not_break_basic_gestures():
         ((1, 1, 1, 1, 0), Gesture.THREE),
         ((0, 1, 1, 1, 1), Gesture.OPEN),
         ((1, 0, 0, 0, 0), Gesture.FIST),
-        ((0, 1, 0, 0, 1), Gesture.NONE),   # бывшие «рога» убраны
-        ((1, 0, 0, 0, 1), Gesture.NONE),   # бывшая «шака» убрана
+        ((0, 1, 0, 0, 1), Gesture.NEWTAB),
+        ((1, 1, 0, 0, 1), Gesture.NEWTAB),
+        ((1, 0, 0, 0, 1), Gesture.NONE),   # большой + мизинец без указательного — не жест
     ]
     for pattern, expected in cases:
         assert rec.raw_gesture(make_hand(pattern), "x") is expected, pattern
@@ -317,7 +318,8 @@ def test_hold_trigger_waits_for_frames():
 
 
 def test_key_hotkey_and_scroll_actions():
-    cfg = make_cfg(**{"actions.ok": {"type": "hotkey", "keys": ["ctrl", "c"]}})
+    cfg = make_cfg(**{"actions.two": {"type": "key", "key": "right"},
+                      "actions.ok": {"type": "hotkey", "keys": ["ctrl", "c"]}})
     disp, backend = make_dispatcher(cfg)
     disp.process("two", now=0.0)                          # key: right
     disp.process("none", now=0.1)
@@ -327,6 +329,31 @@ def test_key_hotkey_and_scroll_actions():
     assert ("key", ("right",)) in backend.history
     assert ("hotkey", (("ctrl", "c"),)) in backend.history
     assert ("key", ("left",)) in backend.history
+
+
+def test_scroll_follow_uses_hand_vertical_motion():
+    disp, backend = make_dispatcher()   # по умолчанию two = scroll_follow, 32 px за щелчок
+
+    def scrolls():
+        return [args[0] for op, args in backend.history if op == "scroll"]
+
+    def feed(y, gesture="two", now=0.0):
+        disp.process(gesture, cursor=(640, y), frame_size=(1280, 720), dt=0.033, now=now)
+
+    feed(360, now=0.00)
+    assert scrolls() == []                    # первая точка — только база
+    feed(392, now=0.03)                       # рука вниз на 32 px
+    assert scrolls() == [-1]
+    feed(400, now=0.06)                       # ещё 8 px — меньше щелчка, копим остаток
+    assert scrolls() == [-1]
+    feed(384, now=0.09)                       # вверх на 16 px: остаток +8-16 не даёт щелчка
+    assert scrolls() == [-1]
+    feed(360, now=0.12)                       # суммарно вверх: остаток доходит до щелчка
+    assert scrolls() == [-1, 1]
+
+    feed(360, gesture="none", now=0.15)       # жест отпущен — состояние прокрутки сброшено
+    feed(100, now=0.18)                       # новый захват в другой точке не должен дёргать страницу
+    assert scrolls() == [-1, 1]
 
 
 def test_disabled_control_never_fires():
