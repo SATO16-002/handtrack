@@ -1,9 +1,7 @@
-"""Распознавание жестов: эвристики + дебаунс + опциональный MLP.
+"""Распознавание statically жестов: эвристики + дебаунс + опциональный MLP.
 
-Названия жестов нейтральные (POINT, PINCH, FIST...), а не «кисть»/«ластик»:
-приложение ничего не рисует, оно только распознаёт и сообщает, что видит.
-
-ВАЖНО: Все ошибки логируются для упрощения отладки.
+Названия жестов нейтральные (POINT, PINCH, FIST...): приложение не
+решает, что делать, — команды задаются в config.yaml (раздел actions).
 """
 from __future__ import annotations
 
@@ -23,18 +21,17 @@ logger = logging.getLogger(__name__)
 
 class Gesture(str, Enum):
     NONE = "none"
-    POINT = "point"          # только указательный
-    TWO = "two"              # указательный + средний (V)
-    THREE = "three"          # три пальца
-    PINCH = "pinch"          # щипок большой+указательный
-    FIST = "fist"            # кулак
-    OPEN = "open"            # раскрытая ладонь
-    HORNS = "horns"          # указательный + мизинец («коза»)
-    SHAKA = "shaka"          # большой + мизинец
-    OK = "ok"                # кольцо большой+указательный, остальные подняты
+    POINT = "point"
+    TWO = "two"
+    THREE = "three"
+    PINCH = "pinch"
+    FIST = "fist"
+    OPEN = "open"
+    HORNS = "horns"
+    SHAKA = "shaka"
+    OK = "ok"
 
 
-# Человекочитаемые названия — выводятся в HUD и журнале наблюдения
 GESTURE_LABELS: dict[str, str] = {
     "none": "нет жеста",
     "point": "указательный",
@@ -66,10 +63,7 @@ GESTURE_ORDER = [g.value for g in Gesture if g is not Gesture.NONE]
 
 
 class MLPGestureClassifier:
-    """Крошечная нейросеть 63→64→N, обученная на собранных примерах.
-
-    Инференс выполняется на Rust с NumPy-fallback; torch в рантайме не нужен.
-    """
+    """Крошечная нейросеть 63→64→N, обученная на собственных примерах."""
 
     def __init__(self, path: Path) -> None:
         data = np.load(path, allow_pickle=True)
@@ -111,13 +105,9 @@ class MLPGestureClassifier:
 
 @dataclass
 class GestureState:
-    """Дебаунс: жест принимается, только если держится N кадров подряд.
-
-    Убирает мусорные срабатывания в момент перехода между жестами.
-    """
+    """Дебаунс: жест принимается, только если держится N кадров подряд."""
 
     debounce: int = 6
-    _history: deque = field(default_factory=lambda: deque(maxlen=32))
     current: Gesture = Gesture.NONE
     _pending: Gesture = Gesture.NONE
     _count: int = 0
@@ -125,7 +115,6 @@ class GestureState:
     held_frames: int = 0
 
     def update(self, raw: Gesture) -> Gesture:
-        self._history.append(raw)
         self.changed = False
         if raw == self.current:
             self._pending, self._count = raw, 0
@@ -159,25 +148,13 @@ class GestureRecognizer:
             if p.exists():
                 try:
                     self.model = MLPGestureClassifier(p)
-                    logger.info(f"MLP модель жестов загружена из {p}")
-                except ImportError as e:
-                    logger.warning(f"Ошибка импорта для MLP модели: {e}")
+                    logger.info("MLP модель жестов загружена из %s", p)
+                except (ValueError, KeyError, OSError) as e:
+                    logger.warning("Не удалось загрузить MLP модель %s: %s", p, e)
                     self.model = None
-                except FileNotFoundError as e:
-                    logger.warning(f"Файл MLP модели не найден: {e}")
-                    self.model = None
-                except ValueError as e:
-                    logger.warning(f"Некорректный формат MLP модели: {e}")
-                    self.model = None
-                except Exception as e:
-                    logger.error(f"Ошибка загрузки MLP модели: {e}")
-                    self.model = None
-            else:
-                logger.warning(f"Файл MLP модели не существует: {p}")
 
     def is_pinching(self, hand: Hand, key: str) -> bool:
-        """Щипок с гистерезисом: разные пороги на сжатие и разжатие,
-        иначе на границе состояние дребезжит."""
+        """Щипок с гистерезисом: разные пороги на сжатие и разжатие."""
         d = hand.pinch_distance()
         was = self._pinching.get(key, False)
         now = d < self.pinch_on if not was else d < self.pinch_off

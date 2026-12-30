@@ -7,3 +7,9 @@ __pycache__/
 **/handtrack/native/*.dylib
 **/handtrack/native/*.dll
 **/handtrack/native/*.pdb
+output/
+data/
+control_*.json
+control_*.jsonl
+*.task
+!models/hand_landmarker.task

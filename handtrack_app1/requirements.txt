@@ -1,9 +1,16 @@
-# Optional native backend: install rustc/cargo and run tools/build_rust.py.
+# Основные зависимости
 opencv-python>=4.8
 mediapipe>=0.10
 numpy>=1.24
 PyYAML>=6.0
-Pillow>=9.0            # русский текст в интерфейсе (cv2.putText кириллицу не умеет)
-# опционально: обучение классификатора жестов и тесты
+Pillow>=9.0            # русский текст в окне предпросмотра
+
+# Для реальных действий ОС: один из бэкендов
+#   Linux: pip install pyautogui (нужны X11/Wayland + python3-xlib) или apt install xdotool
+#   Windows/macOS: pip install pyautogui
+# Без них приложение работает в безопасном режиме dry_run.
+# pyautogui>=0.9.54
+
+# Опционально: обучение своего классификатора жестов и тесты
 scikit-learn>=1.3
 pytest>=7.0

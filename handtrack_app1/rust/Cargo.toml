@@ -2,7 +2,7 @@
 name = "handtrack-rust"
 version = "0.1.0"
 edition = "2021"
-description = "Native numerical kernels for the Hand Tracker Python application"
+description = "Native numerical kernels for the gesture PC control application"
 
 [lib]
 name = "handtrack_rust"
