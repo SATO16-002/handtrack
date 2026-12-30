@@ -27,8 +27,6 @@ class Gesture(str, Enum):
     PINCH = "pinch"
     FIST = "fist"
     OPEN = "open"
-    HORNS = "horns"
-    SHAKA = "shaka"
     OK = "ok"
 
 
@@ -40,8 +38,6 @@ GESTURE_LABELS: dict[str, str] = {
     "pinch": "щипок",
     "fist": "кулак",
     "open": "ладонь",
-    "horns": "рога: указательный + мизинец",
-    "shaka": "телефон/шака: большой + мизинец",
     "ok": "окей",
 }
 
@@ -59,12 +55,6 @@ HEURISTIC_TABLE: dict[tuple[int, ...], Gesture] = {
         ((0, 0, 0, 0), Gesture.FIST),
     )
 }
-HEURISTIC_TABLE.update({
-    # «рога»: подняты указательный и мизинец, средний и безымянный согнуты
-    (0, 1, 0, 0, 1): Gesture.HORNS,
-    # «телефон/шака»: подняты большой палец и мизинец, остальные согнуты
-    (1, 0, 0, 0, 1): Gesture.SHAKA,
-})
 
 GESTURE_ORDER = [g.value for g in Gesture if g is not Gesture.NONE]
 

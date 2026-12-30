@@ -138,11 +138,14 @@ def test_every_gesture_has_action_and_russian_label():
             assert gesture.value in cfg.get("actions")
 
 
-def test_horns_and_shaka_labels_explain_fingers():
-    assert "указательный" in GESTURE_LABELS["horns"]
-    assert "мизинец" in GESTURE_LABELS["horns"]
-    assert "большой" in GESTURE_LABELS["shaka"]
-    assert "мизинец" in GESTURE_LABELS["shaka"]
+def test_removed_gestures_are_not_offered():
+    values = {g.value for g in Gesture}
+    assert "horns" not in values
+    assert "shaka" not in values
+    assert "horns" not in GESTURE_LABELS
+    assert "shaka" not in GESTURE_LABELS
+    assert "horns" not in make_cfg().get("actions")
+    assert "shaka" not in make_cfg().get("actions")
 
 
 # ---------- фильтры ----------
@@ -260,8 +263,8 @@ def test_thumb_state_does_not_break_basic_gestures():
         ((1, 1, 1, 1, 0), Gesture.THREE),
         ((0, 1, 1, 1, 1), Gesture.OPEN),
         ((1, 0, 0, 0, 0), Gesture.FIST),
-        ((0, 1, 0, 0, 1), Gesture.HORNS),
-        ((1, 0, 0, 0, 1), Gesture.SHAKA),
+        ((0, 1, 0, 0, 1), Gesture.NONE),   # бывшие «рога» убраны
+        ((1, 0, 0, 0, 1), Gesture.NONE),   # бывшая «шака» убрана
     ]
     for pattern, expected in cases:
         assert rec.raw_gesture(make_hand(pattern), "x") is expected, pattern
@@ -278,7 +281,7 @@ def test_pinch_beats_finger_table():
 def test_parse_action_validation():
     assert parse_action("pinch", "click")["type"] == "click"
     assert parse_action("two", "key:right") == {"type": "key", "key": "right"}
-    assert parse_action("horns", {"type": "hotkey", "keys": ["ctrl", "c"]})["type"] == "hotkey"
+    assert parse_action("ok", {"type": "hotkey", "keys": ["ctrl", "c"]})["type"] == "hotkey"
     with pytest.raises(ValueError):
         parse_action("bad", "explode")
     with pytest.raises(ValueError):
@@ -314,10 +317,11 @@ def test_hold_trigger_waits_for_frames():
 
 
 def test_key_hotkey_and_scroll_actions():
-    disp, backend = make_dispatcher()
+    cfg = make_cfg(**{"actions.ok": {"type": "hotkey", "keys": ["ctrl", "c"]}})
+    disp, backend = make_dispatcher(cfg)
     disp.process("two", now=0.0)                          # key: right
     disp.process("none", now=0.1)
-    disp.process("horns", now=0.2)                        # hotkey ctrl+c
+    disp.process("ok", now=0.2)                           # hotkey ctrl+c
     disp.process("none", now=0.3)
     disp.process("three", now=1.0)                        # key: left
     assert ("key", ("right",)) in backend.history
@@ -359,6 +363,21 @@ def test_cursor_mapping_and_deadzone():
     backend.history.clear()
     disp.process("point", cursor=(640, 360), frame_size=(1280, 720), now=0.1)
     assert ops(backend) == []                            # мёртвая зона: того же места нет движения
+
+
+def test_cursor_speed_limit_smooths_big_step():
+    cfg = make_cfg(**{"control.cursor.smoothing": 1.0, "control.cursor.screen_margin": 0.0,
+                      "control.cursor.deadzone_px": 0, "control.cursor.max_speed_px_s": 3000})
+    disp, backend = make_dispatcher(cfg)
+    disp.process("point", cursor=(640, 360), frame_size=(1280, 720), dt=0.033, now=0.0)
+    assert disp.cursor_pos == (960, 540)
+    backend.history.clear()
+    disp.process("point", cursor=(1280, 720), frame_size=(1280, 720), dt=0.033, now=0.033)
+    moves = [args for op, args in backend.history if op == "move_to"]
+    assert moves
+    x, y = moves[-1]
+    # за один кадр курсор прошёл не больше ~3000*0.033=99 px, а не весь экран
+    assert ((x - 960) ** 2 + (y - 540) ** 2) ** 0.5 < 150
 
 
 def test_cursor_gesture_mode_and_jump_protection():
@@ -538,6 +557,11 @@ def make_app(hands, **cfg_overrides):
     app.raw_gesture = "none"
     app.hand_side = "—"
     app.fingers = ""
+    app.freeze_on_pinch = True
+    app.pinch_freeze_sec = 0.18
+    app._stable_cursor = None
+    app._frozen_cursor = None
+    app._freeze_until = 0.0
     app.cursor = None
     app.hands_seen = 0
     app._hand_present = False
@@ -557,6 +581,29 @@ def test_app_step_dispatches_pinch_click():
     assert app.hand_side == "Right"
     assert app.fingers == "01000"
     assert app.raw_gesture == "pinch"
+
+
+def test_app_freezes_cursor_during_pinch():
+    point = make_hand((0, 1, 0, 0, 0))
+    app = make_app([point], **{"control.cursor.enabled": True,
+                               "control.cursor.smoothing": 1.0,
+                               "control.cursor.screen_margin": 0.0,
+                               "control.cursor.deadzone_px": 0})
+    frame = Frame(np.zeros((720, 1280, 3), np.uint8), ts_ms=0, dt=0.033)
+    app.step(frame)
+    stable = app.cursor
+    moves_after_point = ops(app.backend).count("move_to")
+    assert moves_after_point == 1
+
+    pinch = make_hand((0, 1, 0, 0, 0), pinch=True)
+    pinch.landmarks[8][1] += 90.0   # кончик указательного при щипке уходит вниз
+    pinch.landmarks[4] = pinch.landmarks[8] + (3.0, 3.0, 0.0)
+    app.tracker.hands = [pinch]
+    app.step(frame)
+
+    assert ("click", ("left", 1)) in app.backend.history
+    assert ops(app.backend).count("move_to") == moves_after_point
+    assert app.cursor == stable
 
 
 def test_app_logs_hand_lost_and_found():

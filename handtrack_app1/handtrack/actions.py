@@ -81,7 +81,8 @@ class ActionDispatcher:
         self.pause_hold_sec = max(0.1, float(cfg.get("control.pause_hold_sec", 1.5)))
         self.cursor_cfg = {
             k: cfg.get(f"control.cursor.{k}")
-            for k in ("enabled", "mode", "gesture", "smoothing", "deadzone_px", "screen_margin")
+            for k in ("enabled", "mode", "gesture", "smoothing", "deadzone_px",
+                      "screen_margin", "max_speed_px_s")
         }
         self.actions = {
             str(g).lower(): parse_action(str(g), raw)
@@ -126,7 +127,7 @@ class ActionDispatcher:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def _update_cursor(self, cursor: tuple[float, float], frame_size: tuple[int, int],
-                       gesture: str, jumped: bool) -> None:
+                       gesture: str, jumped: bool, dt: float = 0.0) -> None:
         c = self.cursor_cfg
         fw, fh = frame_size
         if not c["enabled"] or cursor is None or fw <= 0 or fh <= 0:
@@ -145,11 +146,23 @@ class ActionDispatcher:
             return
 
         alpha = max(0.01, min(1.0, float(c["smoothing"])))
+        if dt and dt > 0:
+            # Тот же отклик при 30/60/120 FPS: alpha в конфиге — доля за кадр 30 FPS.
+            alpha = 1.0 - (1.0 - alpha) ** (min(dt, 0.25) * 30.0)
         if self._cursor_ema is None:
             self._cursor_ema = (tx, ty)
         else:
             ex, ey = self._cursor_ema
-            self._cursor_ema = (ex + alpha * (tx - ex), ey + alpha * (ty - ey))
+            nx, ny = ex + alpha * (tx - ex), ey + alpha * (ty - ey)
+            max_speed = c.get("max_speed_px_s")
+            if max_speed is not None and dt and dt > 0:
+                # Не даём курсору «перепрыгивать» к новой точке детекции за один кадр.
+                limit = max(0.0, float(max_speed)) * min(dt, 0.25)
+                dx, dy = nx - ex, ny - ey
+                dist = math.hypot(dx, dy)
+                if limit > 0 and dist > limit:
+                    nx, ny = ex + dx * (limit / dist), ey + dy * (limit / dist)
+            self._cursor_ema = (nx, ny)
         x, y = self._cursor_ema
         deadzone = max(0.0, float(c["deadzone_px"]))
         if self._last_screen_pos and math.hypot(x - self._last_screen_pos[0],
@@ -235,7 +248,7 @@ class ActionDispatcher:
             return []
 
         # Движение курсора — непрерывное действие, не попадает в журнал срабатываний.
-        self._update_cursor(cursor, frame_size, gesture, jumped)
+        self._update_cursor(cursor, frame_size, gesture, jumped, dt)
 
         spec = self.actions.get(gesture)
         if spec is None or spec["type"] in ("none", "cursor"):

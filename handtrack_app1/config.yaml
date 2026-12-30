@@ -24,11 +24,11 @@ tracking:
   mirrored: true        # инвертировать Left/Right (кадр зеркальный)
 
 smoothing:
-  alpha: 0.4            # EMA, если one_euro: false
+  alpha: 0.25           # EMA, если one_euro: false
   max_jump: 140         # порог «телепорта» руки, px — курсор не прыгает
   one_euro: true        # адаптивный фильтр: нет дрожания и нет задержки
-  min_cutoff: 1.2
-  beta: 0.03
+  min_cutoff: 0.9
+  beta: 0.015
 
 gestures:
   debounce_frames: 6    # жест должен держаться N кадров подряд
@@ -53,8 +53,11 @@ control:
     enabled: true
     mode: always        # always (при любой видимой руке) | gesture (только gesture)
     gesture: point
-    smoothing: 0.45     # EMA поверх 1-Euro (меньше = плавнее)
-    deadzone_px: 6      # игнорировать микросмещение
+    smoothing: 0.28     # EMA поверх 1-Euro (меньше = плавнее)
+    deadzone_px: 9      # игнорировать микросмещение
+    max_speed_px_s: 2600 # предел скорости курсора: без рывков при обновлении детекции
+    freeze_on_pinch: true # не двигать курсор, пока пальцы сводятся для клика
+    pinch_freeze_sec: 0.18 # ещё держать курсор после отпускания щипка
     screen_margin: 0.02 # отступ от краёв экрана, доля
     dry_screen: [1920, 1080]  # размер экрана в режиме dry_run
 
@@ -69,8 +72,6 @@ actions:
   three: {type: key, key: left}
   open: {type: none}
   fist: {type: none}                       # зарезервировано под паузу
-  horns: {type: hotkey, keys: [ctrl, c]}     # «рога»: указательный + мизинец подняты
-  shaka: {type: hotkey, keys: [ctrl, v]}     # «телефон/шака»: большой + мизинец подняты
   ok: {type: command, cmd: ""}             # пустая команда = отключено
 
 log:
